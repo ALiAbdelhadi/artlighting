@@ -3,10 +3,12 @@
 import { cookies } from "next/headers";
 import { GUEST_CONFIG_HINT } from "@/components/product/guest-config-hint";
 import { auth } from "@/lib/auth-server";
-import { limitAction } from "@/middleware/ratelimit";
+import { limitAction, limitKey } from "@/middleware/ratelimit";
 import { readGuestToken } from "@/lib/guest-token";
 import { productPersonalState, type ProductPersonalState } from "@/lib/product-personal.server";
 import { ProductService } from "@/lib/services/product.service";
+
+const GUEST_TOKEN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
  * The visitor's configuration for this product, created on first use.
@@ -21,7 +23,8 @@ export async function ensureConfiguration(productCode: string, locale: string): 
   const [{ userId }, guestToken] = await Promise.all([auth(), readGuestToken()]);
   // Anonymous rows are owned through the guest cookie; without it nobody
   // could edit the row afterwards, so there is nothing worth creating.
-  if (!userId && !guestToken) return null;
+  // The proxy issues a UUID; anything else in the cookie is not one of ours.
+  if (!userId && !(guestToken && GUEST_TOKEN.test(guestToken))) return null;
   // Each call can write a row; guests are keyed by IP, so the generous API limit.
   if (!(await limitAction("api", userId))) return null;
 
@@ -30,7 +33,17 @@ export async function ensureConfiguration(productCode: string, locale: string): 
   });
   if (!product) return null;
 
-  const configuration = await ProductService.getOrCreateConfiguration(product, userId, guestToken);
+  // A guest's row is owned by a cookie, and a cookie is whatever the caller
+  // sends: a new value per call was a new row per call. Writing one is
+  // limited per IP and for everyone together; reading the row a guest
+  // already has is not, so nobody choosing options is held up.
+  const configuration = await ProductService.getOrCreateConfiguration(
+    product,
+    userId,
+    guestToken,
+    userId ? undefined : async () => (await limitAction("guestConfig", null)) && (await limitKey("guestConfigGlobal", "all")),
+  );
+  if (!configuration) return null;
   if (!userId) {
     // Lets the product page ask for this guest's saved options on the next
     // visit (see guest-config-hint.ts). Set once per browser.
@@ -55,5 +68,8 @@ export async function ensureConfiguration(productCode: string, locale: string): 
  */
 export async function productPersonal(productCode: string): Promise<ProductPersonalState | null> {
   if (typeof productCode !== "string" || productCode.length === 0 || productCode.length > 120) return null;
+  // A public POST endpoint that reads the database for any product code.
+  const { userId } = await auth();
+  if (!(await limitAction("read", userId))) return null;
   return productPersonalState(productCode);
 }

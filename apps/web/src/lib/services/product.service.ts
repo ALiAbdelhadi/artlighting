@@ -20,7 +20,7 @@ import {
   catalogueCacheLife,
   productTag,
 } from "@/lib/cache.server";
-import { cacheTag } from "next/cache";
+import { cacheLife, cacheTag } from "next/cache";
 
 export interface ProductFilters {
   brand?: string;
@@ -212,6 +212,26 @@ export function transformToLocalizedProduct(
   };
 }
 
+/**
+ * Every product code there is, in one cached entry.
+ *
+ * A product page is asked this before it reads the product: a code that
+ * looks right but does not exist used to cost two queries and leave a
+ * cache entry of its own, once per made-up code. It is refreshed with the
+ * rest of the catalogue (an admin write, or within the hour), the same
+ * moment a new product appears in the shop.
+ */
+async function knownProductCodes(): Promise<Set<string>> {
+  "use cache";
+  cacheTag(CATALOGUE_TAG);
+  cacheLife("catalogue");
+  const rows = await prisma.product.findMany({
+    where: { deletedAt: null },
+    select: { productId: true },
+  });
+  return new Set(rows.map((row) => row.productId));
+}
+
 async function cachedProductDetail(
   productId: string,
   language: string,
@@ -245,6 +265,7 @@ export class ProductService {
     language: string,
     filters?: ProductFilters,
   ): Promise<ProductDetailRecord | null> {
+    if (!(await knownProductCodes()).has(productId)) return null;
     const product = await cachedProductDetail(productId, language);
     if (!product) return null;
     if (filters?.sectionType && product.sectionType !== filters.sectionType)
@@ -269,10 +290,29 @@ export class ProductService {
    * the product regardless of who made it, so two customers shared one row
    * and each overwrote the other's quantity.
    */
+  /**
+   * The code as the catalogue stores it for a code as someone typed it, or
+   * null when there is no such product. Answered from the cached list of
+   * codes, so a made-up code costs no query, and the caller can then read
+   * the product by its exact code (the indexed column) whatever case the
+   * link was in and whatever case the catalogue uses.
+   */
+  static async storedProductCode(code: string): Promise<string | null> {
+    const codes = await knownProductCodes();
+    if (codes.has(code)) return code;
+    const lower = code.toLowerCase();
+    for (const stored of codes) {
+      if (stored.toLowerCase() === lower) return stored;
+    }
+    return null;
+  }
+
   static async getOrCreateConfiguration(
     product: ProductDetailRecord,
     userId?: string | null,
     guestToken?: string | null,
+    /** Asked only when a row has to be written; false leaves it unwritten. */
+    mayCreate?: () => Promise<boolean>,
   ) {
     let config = await prisma.configuration.findFirst({
       where: userId
@@ -286,6 +326,7 @@ export class ProductService {
     });
 
     if (!config) {
+      if (mayCreate && !(await mayCreate())) return null;
       const rates = await productDiscountRates(
         [
           {

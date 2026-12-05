@@ -21,7 +21,7 @@ export const rateLimiters = {
   auth: new Ratelimit({
     redis,
     limiter: Ratelimit.slidingWindow(10, "1 m"),
-    analytics: true,
+    analytics: false,
     prefix: "ratelimit:auth",
   }),
 
@@ -29,7 +29,7 @@ export const rateLimiters = {
   api: new Ratelimit({
     redis,
     limiter: Ratelimit.slidingWindow(100, "1 m"),
-    analytics: true,
+    analytics: false,
     prefix: "ratelimit:api",
   }),
 
@@ -37,7 +37,7 @@ export const rateLimiters = {
   write: new Ratelimit({
     redis,
     limiter: Ratelimit.slidingWindow(30, "1 m"),
-    analytics: true,
+    analytics: false,
     prefix: "ratelimit:write",
   }),
 
@@ -45,7 +45,7 @@ export const rateLimiters = {
   order: new Ratelimit({
     redis,
     limiter: Ratelimit.slidingWindow(5, "1 m"),
-    analytics: true,
+    analytics: false,
     prefix: "ratelimit:order",
   }),
 
@@ -53,7 +53,7 @@ export const rateLimiters = {
   read: new Ratelimit({
     redis,
     limiter: Ratelimit.slidingWindow(200, "1 m"),
-    analytics: true,
+    analytics: false,
     prefix: "ratelimit:read",
   }),
 
@@ -61,7 +61,7 @@ export const rateLimiters = {
   review: new Ratelimit({
     redis,
     limiter: Ratelimit.slidingWindow(5, "10 m"),
-    analytics: true,
+    analytics: false,
     prefix: "ratelimit:review",
   }),
 
@@ -69,8 +69,54 @@ export const rateLimiters = {
   search: new Ratelimit({
     redis,
     limiter: Ratelimit.slidingWindow(50, "1 m"),
-    analytics: true,
+    analytics: false,
     prefix: "ratelimit:search",
+  }),
+
+  // Sign-up and password reset, per IP: each call writes an account or sends
+  // a mail from the shop's own sender, and nobody needs more by hand.
+  authEmail: new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(5, "10 m"),
+    analytics: false,
+    prefix: "ratelimit:auth-email",
+  }),
+
+  // Account mails to one address: whoever asks, from however many IPs, one
+  // inbox is not sent more than this.
+  emailRecipient: new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(3, "1 h"),
+    analytics: false,
+    prefix: "ratelimit:email-recipient",
+  }),
+
+  // Every account mail of the day, whoever asked. The last line against a
+  // flood from changing IPs and addresses: it keeps the sender's quota and
+  // reputation for the order mails.
+  emailGlobal: new Ratelimit({
+    redis,
+    limiter: Ratelimit.fixedWindow(100, "1 d"),
+    analytics: false,
+    prefix: "ratelimit:email-global",
+  }),
+
+  // New guest configuration rows, per IP. Only a row that does not exist yet
+  // counts, so a visitor changing options is never held up by it.
+  guestConfig: new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(40, "1 h"),
+    analytics: false,
+    prefix: "ratelimit:guest-config",
+  }),
+
+  // New guest configuration rows from everyone: bounds what a flood from
+  // changing IPs and cookies can add to the database.
+  guestConfigGlobal: new Ratelimit({
+    redis,
+    limiter: Ratelimit.fixedWindow(1500, "1 h"),
+    analytics: false,
+    prefix: "ratelimit:guest-config-global",
   }),
 };
 
@@ -148,8 +194,15 @@ export async function limitAction(
   limiterType: keyof typeof rateLimiters,
   userId?: string | null,
 ): Promise<boolean> {
+  return limitKey(limiterType, userId ? `user:${userId}` : `ip:${getClientIp(await headers())}`);
+}
+
+/**
+ * The same check for a key the caller chooses: an email address, or one
+ * shared key for a limit on everybody together. Fails open like the rest.
+ */
+export async function limitKey(limiterType: keyof typeof rateLimiters, key: string): Promise<boolean> {
   if (!rest) return true;
-  const key = userId ? `user:${userId}` : `ip:${getClientIp(await headers())}`;
   try {
     const { success } = await rateLimiters[limiterType].limit(key);
     return success;

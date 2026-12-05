@@ -3,6 +3,8 @@ import { imageUrls, productImageSelect } from "@/lib/product-images";
 import { localizeSpecGroups, specGroupSelect, specsByKey } from "@/lib/spec-groups";
 import { toViewConfiguration } from "@/lib/serialize-money";
 import { readGuestToken } from "@/lib/guest-token"
+import { ProductService } from "@/lib/services/product.service"
+import { limitAction } from "@/middleware/ratelimit"
 import { editableConfigurationId } from "@/lib/configuration-access.server"
 import { getLocaleFromParams } from "@/lib/i18n/utils"
 import { PagePropsTypes } from "@/types"
@@ -69,9 +71,14 @@ const Page = async ({ params, searchParams }: PagePropsTypes) => {
     // on the product page (ensureConfiguration), and the "order now" save
     // that leads here needs it — a page view must not write.
     let configuration = null
-    if (ProductId) {
-      const { userId } = await auth()
-      const guestToken = await readGuestToken()
+    const { userId } = await auth()
+    // Any link reaches this page and each one reads the database, so it is
+    // limited like the other public reads.
+    if (!(await limitAction("read", userId))) return notFound()
+    const guestToken = await readGuestToken()
+    // A browser with neither a session nor the guest cookie has saved
+    // nothing: there is no row of its own to look for.
+    if (ProductId && (userId || guestToken)) {
       configuration = await prisma.configuration.findFirst({
         where: userId
           ? { productId: ProductId, userId }
@@ -91,10 +98,13 @@ const Page = async ({ params, searchParams }: PagePropsTypes) => {
     if (!configuration) {
       // Nothing saved yet (a shared link, a new device, a cleared cookie):
       // send the visitor to the product page to choose their options there.
-      const target = ProductId
+      // The stored code comes from the cached list of codes: a link in
+      // another case still finds its product, a made-up one costs no query,
+      // and the read below is an exact match on the indexed column.
+      const code = ProductId ? await ProductService.storedProductCode(ProductId) : null
+      const target = code
         ? await prisma.product.findFirst({
-            // Codes are stored lower-case; a typed or shared link may not be.
-            where: { productId: { equals: ProductId, mode: "insensitive" }, isActive: true, deletedAt: null },
+            where: { productId: code, isActive: true, deletedAt: null },
             select: { productId: true, brand: true, sectionType: true, spotlightType: true },
           })
         : null

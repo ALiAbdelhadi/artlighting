@@ -2,6 +2,7 @@ import "server-only";
 
 import { emailLayout, GOLD, MUTED } from "@/lib/email/layout";
 import { escapeHtml, sendEmail } from "@/lib/email/mailer";
+import { limitKey } from "@/middleware/ratelimit";
 
 /**
  * Delivery for the account emails Better Auth triggers (verification,
@@ -40,6 +41,18 @@ const COPY_AR: Record<AuthEmailKind, { title: string; body: string; cta: string 
 };
 
 export async function deliverAuthEmail({ kind, to, url }: { kind: AuthEmailKind; to: string; url: string }): Promise<void> {
+  // Sign-up and password reset are open to anyone, and each sends from the
+  // shop's own sender. One address gets a few of each kind an hour, and all
+  // of them together stop at a daily cap, so a flood of made-up addresses
+  // from changing IPs cannot use up the quota the order mails need. Dropped
+  // quietly: the caller answers the same either way, which is also what
+  // keeps the reset form from telling who has an account.
+  if (!(await limitKey("emailRecipient", `${kind}:${to.trim().toLowerCase()}`))) return;
+  if (!(await limitKey("emailGlobal", "auth"))) {
+    console.error(`[auth-email] daily cap reached, ${kind} not sent`);
+    return;
+  }
+
   const en = COPY[kind];
   const ar = COPY_AR[kind];
   const button = (label: string) =>

@@ -3,6 +3,18 @@ import { Link } from "@/i18n/navigation";
 import { SearchIcon } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import Image from "next/image";
+import type { Metadata } from "next";
+import { getTranslations } from "next-intl/server";
+import { locale as rootLocale } from "next/root-params";
+import { constructMetadata } from "@/lib/metadata";
+import type { SupportedLanguage } from "@/types/products";
+
+// Without this the tab kept the site's general title on a missing page.
+export async function generateMetadata(): Promise<Metadata> {
+  const locale = (await rootLocale()) as SupportedLanguage;
+  const t = await getTranslations({ locale, namespace: "not-found" });
+  return constructMetadata({ title: t("meta-title"), locale, noIndex: true });
+}
 
 /**
  * A missing page.

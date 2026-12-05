@@ -79,14 +79,14 @@ const nextConfig: NextConfig = {
     // Cloudinary URLs are versioned, so a month is safe; a /public file
     // replaced under the same name needs a new name to show at once.
     minimumCacheTTL: 2678400,
+    // Only this shop's own Cloudinary account. /_next/image is a public
+    // endpoint and every new (url, width, quality) is a paid transformation:
+    // a bare hostname let anyone feed it any image on Cloudinary, without end.
     remotePatterns: [
       {
         protocol: "https",
         hostname: "res.cloudinary.com",
-      },
-      {
-        protocol: "https",
-        hostname: "images.unsplash.com",
+        pathname: "/hh7sdtdr/**",
       },
     ],
     dangerouslyAllowSVG: false,

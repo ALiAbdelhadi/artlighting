@@ -44,6 +44,9 @@ export async function reviewsPage(productId: string, locale: string, page: numbe
   }
   const safePage = Number.isInteger(page) ? Math.min(Math.max(page, 1), 1000) : 1;
   const { userId } = await auth();
+  // A public POST endpoint: any product code and any of a thousand pages is
+  // a database read, so it is limited like every other read.
+  if (!(await limitAction("read", userId))) return { reviews: [], hasMore: false, distribution: null, mine: null };
   return productReviewsSection(productId, locale, userId, safePage);
 }
 
