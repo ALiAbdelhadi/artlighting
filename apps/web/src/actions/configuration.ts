@@ -4,11 +4,9 @@ import { cookies } from "next/headers";
 import { GUEST_CONFIG_HINT } from "@/components/product/guest-config-hint";
 import { auth } from "@/lib/auth-server";
 import { limitAction, limitKey } from "@/middleware/ratelimit";
-import { readGuestToken } from "@/lib/guest-token";
+import { ensureGuestToken } from "@/lib/guest-token";
 import { productPersonalState, type ProductPersonalState } from "@/lib/product-personal.server";
 import { ProductService } from "@/lib/services/product.service";
-
-const GUEST_TOKEN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
  * The visitor's configuration for this product, created on first use.
@@ -20,13 +18,13 @@ const GUEST_TOKEN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
  */
 export async function ensureConfiguration(productCode: string, locale: string): Promise<{ id: string } | null> {
   if (typeof productCode !== "string" || productCode.length === 0 || productCode.length > 120) return null;
-  const [{ userId }, guestToken] = await Promise.all([auth(), readGuestToken()]);
-  // Anonymous rows are owned through the guest cookie; without it nobody
-  // could edit the row afterwards, so there is nothing worth creating.
-  // The proxy issues a UUID; anything else in the cookie is not one of ours.
-  if (!userId && !(guestToken && GUEST_TOKEN.test(guestToken))) return null;
+  const { userId } = await auth();
   // Each call can write a row; guests are keyed by IP, so the generous API limit.
   if (!(await limitAction("api", userId))) return null;
+  // Anonymous rows are owned through the guest cookie, issued here the
+  // first time a guest creates one (anything in it that is not one of our
+  // UUIDs is replaced). A signed-in customer's row is owned by the account.
+  const guestToken = userId ? null : await ensureGuestToken();
 
   const product = await ProductService.getLocalizedProductDetail(productCode, locale === "ar" ? "ar" : "en", {
     isActive: true,

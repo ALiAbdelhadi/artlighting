@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import createIntlMiddleware from "next-intl/middleware";
-import { GUEST_COOKIE } from "./lib/guest-token";
 import { routing } from "./i18n/routing";
 import { familyFromSlug, familySlug } from "@repo/catalog/families";
 import { isKnownPath, legacyTarget } from "./lib/known-routes";
@@ -132,7 +131,7 @@ function shelfPath(req: NextRequest): string | null {
 }
 
 function withCookies(req: NextRequest, response: NextResponse): NextResponse {
-  return withSignedInHint(req, withGuestToken(req, response));
+  return withSignedInHint(req, response);
 }
 
 /**
@@ -225,46 +224,29 @@ function legacyUrl(pathname: string): string | null {
   return `/${parsed.locale}${target === "/" ? "" : target}`;
 }
 
-/**
- * Issues the anonymous-visitor token that owns guest configurations. It is
- * set here because server components can read cookies but cannot set them,
- * and configurations are created while rendering a product page.
- */
-function withGuestToken(req: NextRequest, response: NextResponse): NextResponse {
-  if (req.cookies.has(GUEST_COOKIE)) return response;
-
-  response.cookies.set(GUEST_COOKIE, crypto.randomUUID(), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 365,
-  });
-  return response;
-}
 
 /**
  * Every run of this proxy is a billed function invocation, so it only runs
  * where it does something.
  *
- * - /api is left out: it lives outside [locale], and the guest cookie its
- *   routes read was already set by the page that calls them.
+ * - /api is left out: it lives outside [locale].
  * - Router prefetches and server-action POSTs are left out: they come from
- *   a page this proxy already handled (locale prefix, redirects and guest
- *   cookie are in place), and a page full of product cards prefetches dozens
- *   of links.
+ *   a page this proxy already handled (locale prefix and redirects are in
+ *   place), and a page full of product cards prefetches dozens of links.
  * - A prerendered page under a locale (the home page, the content pages, a
  *   well-formed product URL) is left out when the browser already carries
  *   what the proxy would give it. For such a path the function above
  *   redirects and rewrites nothing; all it can do is set a cookie. So it
- *   runs there only when one is due: the guest cookie is missing, the
- *   signed-in marker disagrees with the session cookie, or next-intl would
- *   write its locale cookie (the rules of its syncCookie, entry by entry
- *   below). The locale of a render does not come from here: i18n/request.ts
- *   reads it from the [locale] segment.
+ *   runs there only when one is due: the signed-in marker disagrees with the
+ *   session cookie, or next-intl would write its locale cookie (the rules of
+ *   its syncCookie, entry by entry below). A first visit with no cookies at
+ *   all, which is every crawler and bot request, gets those pages straight
+ *   from the CDN. The guest cookie is not set here (see lib/guest-token.ts).
+ *   The locale of a render does not come from here: i18n/request.ts reads
+ *   it from the [locale] segment.
  *
  * Next reads this at build time, so everything is a literal: the cookie
- * names are GUEST_COOKIE, SIGNED_IN_HINT, Better Auth's session cookie
+ * names are SIGNED_IN_HINT, Better Auth's session cookie
  * (plain and __Secure-) and next-intl's NEXT_LOCALE. The list of
  * prerendered paths fails safe: a page missing from it still goes through
  * the proxy, as every page did before.
@@ -280,16 +262,6 @@ export const config = {
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },
         { type: "header", key: "next-action" },
-      ],
-    },
-    // Any page, first visit: the guest cookie.
-    {
-      source: "/((?!api|trpc|_next|_vercel|.*\\..*).*)",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-        { type: "header", key: "next-action" },
-        { type: "cookie", key: "guest_id" },
       ],
     },
     // Any page: a session cookie without the signed-in marker, or the reverse.
