@@ -2,6 +2,7 @@ import "server-only";
 
 import { stageFor, type Db } from "@repo/catalog";
 import { prisma } from "@repo/database";
+import type { ProductFamily } from "@repo/catalog/families";
 import { cacheLife, cacheTag } from "next/cache";
 import { CATALOGUE_TAG, reviewsTag } from "@/lib/cache.server";
 
@@ -76,7 +77,10 @@ async function reviewsForProduct(
 async function reviewRows(productCode: string, productCuid: string, page: number) {
   "use cache";
   cacheTag(reviewsTag(productCode));
-  cacheLife("hours");
+  // A day, like the product page it sits in: a new review drops the tag at
+  // once (submitReview), so "hours" only made every product page regenerate
+  // hourly for nothing.
+  cacheLife("catalogue");
   const rows = await prisma.review.findMany({
     where: { productId: productCuid },
     orderBy: { createdAt: "desc" },
@@ -104,7 +108,10 @@ async function reviewRows(productCode: string, productCuid: string, page: number
 async function ratingDistribution(productCode: string, productCuid: string): Promise<Record<1 | 2 | 3 | 4 | 5, number>> {
   "use cache";
   cacheTag(reviewsTag(productCode));
-  cacheLife("hours");
+  // A day, like the product page it sits in: a new review drops the tag at
+  // once (submitReview), so "hours" only made every product page regenerate
+  // hourly for nothing.
+  cacheLife("catalogue");
   const rows = await prisma.review.groupBy({
     by: ["rating"],
     where: { productId: productCuid },
@@ -182,10 +189,10 @@ export async function viewerReviewState(
   userId: string | null,
 ): Promise<{ mine: ReviewsSection["mine"]; ownReviewId: string | null }> {
   if (!userId) return { mine: null, ownReviewId: null };
-  const productCuid = await productCuidFor(productId);
-  if (!productCuid) return { mine: null, ownReviewId: null };
-  const own = await prisma.review.findUnique({
-    where: { productId_userId: { productId: productCuid, userId } },
+  // One query: the product is matched by its code through the relation
+  // instead of being looked up first.
+  const own = await prisma.review.findFirst({
+    where: { userId, product: { productId } },
     select: { id: true, rating: true, title: true, body: true },
   });
   if (!own) return { mine: null, ownReviewId: null };
@@ -242,7 +249,7 @@ export async function submitReview(
   userId: string,
   productId: string,
   input: ReviewInput,
-): Promise<{ ok: true } | { ok: false; error: SubmitReviewError }> {
+): Promise<{ ok: true; family: ProductFamily } | { ok: false; error: SubmitReviewError }> {
   if (typeof productId !== "string" || !input || typeof input !== "object") return { ok: false, error: "invalid" };
   const rating = Math.trunc(input.rating);
   if (!Number.isInteger(rating) || rating < MIN_RATING || rating > MAX_RATING) return { ok: false, error: "invalid" };
@@ -252,7 +259,7 @@ export async function submitReview(
   const body = (typeof input.body === "string" ? input.body.trim().slice(0, MAX_REVIEW_BODY) : "") || null;
 
   return prisma.$transaction(async (tx) => {
-    const product = await tx.product.findUnique({ where: { productId }, select: { id: true, isActive: true } });
+    const product = await tx.product.findUnique({ where: { productId }, select: { id: true, isActive: true, sectionType: true } });
     if (!product) return { ok: false, error: "not_found" };
 
     const verifiedPurchase = await hasQualifyingPurchase(product.id, userId, tx);
@@ -266,6 +273,6 @@ export async function submitReview(
     });
 
     await recomputeProductRating(product.id, tx);
-    return { ok: true };
+    return { ok: true, family: product.sectionType };
   });
 }

@@ -352,7 +352,7 @@ export default function ProductEditor({
           maxIP: maxIP ? Number(maxIP) : null,
           hNumber: hNumber ? Number(hNumber) : null,
           chandelierLightingType: chandelierLightingType || null,
-          specSheetUrl: specSheetUrl || null,
+          specSheetUrl: specSheetUrl.trim() || null,
         }),
       tCommon("saved")
     );

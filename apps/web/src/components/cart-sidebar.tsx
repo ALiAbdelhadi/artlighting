@@ -105,8 +105,14 @@ export function CartSidebar() {
     setTotalItems(countOf(shown))
   }, [])
 
+  // Whose lines the last load of the sheet brought in: the badge is then
+  // already right when it closes, so no count is asked for.
+  const loadedForRef = useRef<string | null>(null)
+  const latestLoadRef = useRef(0)
+
   useEffect(() => {
     if (!isSignedIn || !userId) {
+      loadedForRef.current = null
       setTotalItems(0)
       setCartItems([])
       serverItemsRef.current = []
@@ -139,6 +145,9 @@ export function CartSidebar() {
     // opened is noise.
     const fetchCartItems = async (visible: boolean) => {
       if (visible) setIsLoading(true)
+      // Until these lines land, closing the sheet must still count.
+      loadedForRef.current = null
+      const load = ++latestLoadRef.current
       try {
         const response = await fetch("/api/cart")
         if (!response.ok) {
@@ -148,7 +157,11 @@ export function CartSidebar() {
           return
         }
         const items = (await response.json()) as CartItem[]
-        if (!cancelled) showServerCart(items)
+        if (!cancelled) {
+          showServerCart(items)
+          // Not when a newer load is still on its way.
+          if (load === latestLoadRef.current) loadedForRef.current = userId
+        }
       } catch (error) {
         console.error("Error fetching cart items:", error)
         if (visible) toast.error(t("messages.errorLoading"))
@@ -158,9 +171,10 @@ export function CartSidebar() {
     }
 
     // Opening loads the lines (the skeleton only the first time; after
-    // that the known list stays while it refreshes). Closing loads nothing.
+    // that the known list stays while it refreshes). Closing loads nothing,
+    // unless it closed before the lines arrived.
     if (isOpen) fetchCartItems(serverItemsRef.current.length === 0)
-    else fetchCount()
+    else if (loadedForRef.current !== userId) fetchCount()
     // Something else on the page changed the cart (added a product,
     // completed an order): the badge catches up, and the lines too if
     // the shopper is looking at them.

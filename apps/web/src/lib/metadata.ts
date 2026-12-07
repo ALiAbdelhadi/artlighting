@@ -15,7 +15,7 @@ export function constructMetadata({
     description,
     locale = "en",
     path = "",
-    image = locale === "ar" ? "/logo-ar.png" : "/logo-en.png",
+    image = locale === "ar" ? "/brand/og-logo-ar.jpg" : "/brand/og-logo-en.jpg",
     icons = "/favicon.ico",
     openGraph,
     twitter,

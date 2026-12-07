@@ -54,10 +54,13 @@ const nextConfig: NextConfig = {
   }),
   cacheLife: {
     // Products, prices, stock and promotions. Every admin write, order and
-    // discount boundary invalidates this directly; the hour is only the
+    // discount boundary invalidates this directly; the day is only the
     // safety net for a missed invalidation (and each refresh is a billed
-    // function run plus an ISR write, so a short net costs real money).
-    catalogue: { stale: 60, revalidate: 3600, expire: 86400 },
+    // function run plus an ISR write per shelf, product page and locale,
+    // so a short net costs real money). Past a day an untouched entry is
+    // still served once while it refreshes, up to a week.
+    // CATALOGUE_REVALIDATE in src/lib/cache.server.ts must match revalidate.
+    catalogue: { stale: 60, revalidate: 86400, expire: 604800 },
   },
   experimental: {
     // Product pages are prerendered at build (a capped sample, see
@@ -101,6 +104,18 @@ const nextConfig: NextConfig = {
         destination: "/api/:path*",
         // 308, not 307: the move is permanent, and both preserve the method
         // and body so a POST stays a POST.
+        permanent: true,
+      },
+      {
+        // Legacy home page of the old site. The proxy skips dotted paths, so
+        // its legacy redirect never sees this one.
+        source: "/:locale(en|ar)/default.aspx",
+        destination: "/:locale",
+        permanent: true,
+      },
+      {
+        source: "/default.aspx",
+        destination: "/",
         permanent: true,
       },
     ];

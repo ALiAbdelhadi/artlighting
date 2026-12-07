@@ -4,7 +4,26 @@ import { prisma } from "@repo/database";
 import { requirePermission } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { revalidateStorefront } from "@/lib/storefront";
+import { z } from "zod";
 import { run } from "./result";
+
+// Runtime allow-lists: a server action is a public endpoint, so the TS types
+// on its arguments are not enforced, and passing them straight to Prisma
+// would let any column (parentId, order, ...) be written. No slug pattern:
+// slugs already in use are not all ASCII, and the form sends them as typed.
+const categoryText = z.string().min(1).max(200);
+
+const createCategorySchema = z.object({
+  name: categoryText,
+  slug: categoryText,
+  parentId: z.string().min(1).max(64).nullable().optional(),
+});
+
+const updateCategorySchema = z.object({
+  name: categoryText.optional(),
+  slug: categoryText.optional(),
+  isActive: z.boolean().optional(),
+});
 
 export async function createCategory(data: {
   name: string;
@@ -13,9 +32,10 @@ export async function createCategory(data: {
 }) {
   return run(async () => {
     await requirePermission("category:write");
-    const count = await prisma.category.count({ where: { parentId: data.parentId ?? null } });
+    const input = createCategorySchema.parse(data);
+    const count = await prisma.category.count({ where: { parentId: input.parentId ?? null } });
     const category = await prisma.category.create({
-      data: { name: data.name, slug: data.slug, parentId: data.parentId ?? null, order: count },
+      data: { name: input.name, slug: input.slug, parentId: input.parentId ?? null, order: count },
     });
     revalidateStorefront();
     revalidatePath("/dashboard/categories");
@@ -29,7 +49,10 @@ export async function updateCategory(
 ) {
   return run(async () => {
     await requirePermission("category:write");
-    const category = await prisma.category.update({ where: { id: categoryId }, data });
+    const category = await prisma.category.update({
+      where: { id: categoryId },
+      data: updateCategorySchema.parse(data),
+    });
     revalidateStorefront();
     revalidatePath("/dashboard/categories");
     return category;
@@ -47,10 +70,14 @@ export async function moveCategory(categoryId: string, direction: "up" | "down")
   return run(async () => {
     await requirePermission("category:write");
 
-    const category = await prisma.category.findUniqueOrThrow({ where: { id: categoryId } });
+    const category = await prisma.category.findUniqueOrThrow({
+      where: { id: categoryId },
+      select: { id: true, order: true, parentId: true },
+    });
     const siblings = await prisma.category.findMany({
       where: { parentId: category.parentId },
       orderBy: { order: "asc" },
+      select: { id: true, order: true },
     });
 
     const index = siblings.findIndex((s) => s.id === categoryId);

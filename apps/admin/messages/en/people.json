@@ -137,6 +137,7 @@
       "emailExists": "An admin with this email already exists",
       "cantDemoteSelf": "You can't change your own role. Make someone else a manager first.",
       "cantRevokeSelf": "You can't revoke your own access",
+      "lastManager": "This is the last manager who can sign in. Make someone else a manager first.",
       "revokeHasQuotations": "This member still owns {count, plural, one {# open quotation} other {# open quotations}}. Hand them to someone else from the Quotations page first."
     }
   },

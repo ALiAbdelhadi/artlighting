@@ -73,15 +73,22 @@ async function headerFor(data: Awaited<ReturnType<typeof parseQuotation>>) {
   // A line that names a product must name a real one, and a variant of it.
   const productIds = [...new Set(data.lines.map((l) => l.productId).filter((id): id is string => Boolean(id)))];
   if (productIds.length > 0) {
-    const variants = await prisma.productVariant.findMany({
-      where: { productId: { in: productIds } },
-      select: { id: true, productId: true },
-    });
+    // Only the variants the lines name, keyed by id: a lookup per line
+    // instead of a scan of every variant of every product on the quote.
+    const variantIds = [...new Set(data.lines.map((l) => l.variantId).filter((id): id is string => Boolean(id)))];
+    const variantProduct = new Map(
+      (
+        await prisma.productVariant.findMany({
+          where: { id: { in: variantIds } },
+          select: { id: true, productId: true },
+        })
+      ).map((v) => [v.id, v.productId]),
+    );
     const found = new Set(
       (await prisma.product.findMany({ where: { id: { in: productIds } }, select: { id: true } })).map((p) => p.id),
     );
     for (const [index, line] of data.lines.entries()) {
-      const variantOk = !line.variantId || variants.some((v) => v.id === line.variantId && v.productId === line.productId);
+      const variantOk = !line.variantId || variantProduct.get(line.variantId) === line.productId;
       if ((line.productId && !found.has(line.productId)) || !variantOk) {
         throw new ActionError(t("onLine", { line: index + 1, message: t("productMissing") }));
       }

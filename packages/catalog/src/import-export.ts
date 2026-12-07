@@ -296,15 +296,30 @@ export async function applyImport(
   for (let offset = 0; offset < actionable.length; offset += batchSize) {
     const batch = actionable.slice(offset, offset + batchSize);
 
+    // Several sequential writes per row: a full batch can outlast Prisma's
+    // default 5 s interactive-transaction limit.
     await prisma.$transaction(async (tx) => {
+      // The batch's products and translations are read once up front rather
+      // than per row. planImport turns a SKU that appears twice into an error
+      // row, so no row in a batch writes something a later row then reads.
+      const products = await tx.product.findMany({
+        where: { productId: { in: batch.map((planRow) => planRow.sku!) } },
+        select: { id: true, productId: true, price: true },
+      });
+      const productBySku = new Map(products.map((product) => [product.productId, product]));
+      const translations = await tx.productTranslation.findMany({
+        where: { productId: { in: products.map((product) => product.id) } },
+        select: { productId: true, language: true, name: true },
+      });
+      const translationByKey = new Map(
+        translations.map((translation) => [`${translation.productId}:${translation.language}`, translation]),
+      );
+
       for (const planRow of batch) {
         const row = parsedBySku.get(planRow.sku!);
         if (!row) continue;
 
-        const product = await tx.product.findUnique({
-          where: { productId: row.sku },
-          select: { id: true, price: true },
-        });
+        const product = productBySku.get(row.sku);
         if (!product) continue;
 
         const data: Record<string, unknown> = {};
@@ -340,10 +355,7 @@ export async function applyImport(
           // Keyed on Product.id, not the SKU: the sheet matches rows by SKU,
           // but the translation belongs to the product's identity.
           const key = { productId_language: { productId: product.id, language } };
-          const current = await tx.productTranslation.findUnique({
-            where: key,
-            select: { name: true, description: true },
-          });
+          const current = translationByKey.get(`${product.id}:${language}`);
           await tx.productTranslation.upsert({
             where: key,
             update: {
@@ -374,7 +386,7 @@ export async function applyImport(
 
         updated += 1;
       }
-    });
+    }, { timeout: 60_000 });
   }
 
   return {

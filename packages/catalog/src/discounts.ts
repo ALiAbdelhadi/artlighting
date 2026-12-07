@@ -270,6 +270,44 @@ export async function discountsForCart(
   return rows.map(toPricingRule);
 }
 
+type PricingRule = ReturnType<typeof toPricingRule>;
+
+/**
+ * discountsForCart(null, db, { at }) answered from rules read earlier with
+ * `{ at: null }` (every active automatic rule, whatever its dates): the
+ * same filter, applied in memory, so the window is judged at `at` and not
+ * when the rules were read.
+ *
+ * Null when the answer has to come from the database: a live rule with a
+ * usage limit changes with every confirmed order, not with an admin write,
+ * so a copy of its count cannot be trusted.
+ */
+export function automaticDiscountsFrom(snapshot: PricingRule[], at: Date): PricingRule[] | null {
+  const live = snapshot.filter(
+    (rule) =>
+      rule.isActive &&
+      rule.mode === "AUTOMATIC" &&
+      // liveDiscountWindow: startsAt inclusive, endsAt exclusive.
+      (!rule.startsAt || rule.startsAt <= at) &&
+      (!rule.endsAt || rule.endsAt > at),
+  );
+  return live.some((rule) => rule.usageLimit != null) ? null : live;
+}
+
+/**
+ * The automatic discounts for a cart that is only being shown. `snapshot`
+ * may be cached; whatever it cannot answer is read from the database. It
+ * takes no coupon: a typed code is always checked against the database
+ * (discountsForCart), and so is every order that is placed.
+ */
+export async function discountsForCartDisplay(
+  snapshot: () => Promise<PricingRule[]>,
+  db: Db = prisma,
+  at = new Date(),
+) {
+  return automaticDiscountsFrom(await snapshot(), at) ?? discountsForCart(null, db, { at });
+}
+
 /**
  * The Prisma select a product needs before it can be priced, and the
  * conversion into a cart line.

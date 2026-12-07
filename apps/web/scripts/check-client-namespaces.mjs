@@ -49,7 +49,8 @@ while (stack.length) {
   for (const [, spec] of (text.get(file) ?? "").matchAll(/from\s+['"]([^'"]+)['"]/g)) {
     const target = resolve(file, spec);
     // A server action's body never runs in the browser.
-    if (target && !directive(target, "server")) stack.push(target);
+    // Only source files can call useTranslations; a JSON or CSS import is skipped.
+    if (target && text.has(target) && !directive(target, "server")) stack.push(target);
   }
 }
 

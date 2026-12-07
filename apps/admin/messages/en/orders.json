@@ -19,6 +19,7 @@
     "averageOrderDescription": "Sales divided by counted orders"
   },
   "Dashboard": {
+    "noSalesAccess": "Sales figures are not part of your role. Open your work from the menu.",
     "subtitle": "Sales at a glance: totals, the latest orders and where they stand.",
     "recentOrders": "Recent orders",
     "recentOrdersDescription": "The ten most recent completed orders.",

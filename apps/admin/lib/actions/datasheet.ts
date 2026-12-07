@@ -6,7 +6,7 @@ import { requirePermission } from "@/lib/auth";
 import { datasheetChangesSchema, type DatasheetChanges } from "@/lib/datasheet/draft-schema";
 import { getTranslations } from "next-intl/server";
 import { revalidatePath } from "next/cache";
-import { revalidateStorefront } from "@/lib/storefront";
+import { revalidateStorefrontProduct } from "@/lib/storefront";
 import { ActionError, run } from "./result";
 
 /**
@@ -35,7 +35,8 @@ export async function saveDatasheetToProduct(productId: string, input: Datasheet
     // The specs are committed now; the description write below can still fail,
     // and the storefront must not keep the old specs when it does. The POST
     // itself runs after the response, so it sees the description too.
-    revalidateStorefront();
+    // Specs and the description show on the product page only, not on cards.
+    await revalidateStorefrontProduct({ id: productId }, { cards: false });
 
     // Stored as the product's authored English description, which every
     // generated document prefers over the text composed from its specs.

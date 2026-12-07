@@ -1,9 +1,8 @@
 "use client";
 
-import { recentlyViewedCards } from "@/actions/recently-viewed";
 import { ProductRail } from "@/components/home/product-rail";
 import { clearRecentlyViewed, onRecentlyViewedChanged, readRecentlyViewed, recordRecentlyViewed } from "@/lib/recently-viewed";
-import type { ShopCard } from "@/lib/shop.server";
+import { loadCatalogueIndex, type IndexCard } from "@/lib/search-index";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
@@ -16,7 +15,7 @@ import { useEffect, useState } from "react";
  */
 export function RecentlyViewed({ locale, exclude }: { locale: string; exclude?: string }) {
   const t = useTranslations("recent");
-  const [cards, setCards] = useState<ShopCard[]>([]);
+  const [cards, setCards] = useState<IndexCard[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -26,9 +25,15 @@ export function RecentlyViewed({ locale, exclude }: { locale: string; exclude?: 
         setCards([]);
         return;
       }
-      recentlyViewedCards(codes, locale)
-        .then((next) => {
-          if (!cancelled) setCards(next);
+      // The cards come from the CDN-cached catalogue index (shared with the
+      // header search), not a server call per view. A code that is no
+      // longer an active product is simply left out; the order is the
+      // shopper's own.
+      loadCatalogueIndex(locale)
+        .then((index) => {
+          if (cancelled) return;
+          const byCode = new Map(index.map((card) => [card.productId, card]));
+          setCards(codes.flatMap((code) => byCode.get(code) ?? []));
         })
         .catch(() => {});
     };

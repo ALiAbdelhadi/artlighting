@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   createDatasheetPresentation,
   appendProductDatasheetSlide,
@@ -10,17 +13,13 @@ import {
 } from "@repo/datasheet-data";
 import { runConversion } from "../convert";
 import { incrementJobProgress, updateJob, type SkippedEntry } from "./store";
-import { mapWithConcurrency, Semaphore } from "./concurrency-limit";
+import { mapWithConcurrency } from "./concurrency-limit";
 import { zipFiles, type BuiltFile } from "./zip-files";
 
 const CONCURRENCY = Number(process.env.BULK_CONCURRENCY ?? 3);
-// Serial by default: a real local test showed even 2 concurrent LibreOffice
-// conversions crash one under resource contention (isolated profiles don't
-// fully prevent it). A crashed conversion degrades gracefully (skipped, not
-// fatal to the job) either way, but starting serial is the safer default;
-// raise this only after confirming the deployed instance handles more.
-const CONVERSION_CONCURRENCY = Number(process.env.BULK_CONVERSION_CONCURRENCY ?? 1);
-const conversionLimiter = new Semaphore(CONVERSION_CONCURRENCY);
+// Conversions go through runConversion's own gate (BULK_CONVERSION_CONCURRENCY,
+// serial by default), shared with POST /convert: a real local test showed even
+// 2 concurrent LibreOffice conversions crash one under resource contention.
 
 export interface BulkJobParams {
   productIds: string[];
@@ -32,7 +31,12 @@ export interface BulkJobParams {
 export async function runBulkJob(jobId: string, params: BulkJobParams): Promise<void> {
   updateJob(jobId, { status: "running" });
 
+  // Each file is written here as soon as it is built instead of being held
+  // in memory until the zip: an "all products" PDF run would otherwise keep
+  // every PDF in RAM at once. Removed once the zip is written (or failed).
+  let workDir: string | undefined;
   try {
+    workDir = await mkdtemp(join(tmpdir(), "datasheet-files-"));
     const { found, missingIds } = await getDatasheetProductRows(params.productIds);
     const skipped: SkippedEntry[] = missingIds.map((id) => ({
       productCode: id,
@@ -45,19 +49,28 @@ export async function runBulkJob(jobId: string, params: BulkJobParams): Promise<
 
     const files =
       params.outputShape === "zip"
-        ? await buildPerProductFiles(jobId, found, params, skipped)
-        : await buildCombinedFiles(jobId, found, params, skipped);
+        ? await buildPerProductFiles(jobId, found, params, skipped, workDir)
+        : await buildCombinedFiles(jobId, found, params, skipped, workDir);
 
     const zipPath = await zipFiles(jobId, files);
     updateJob(jobId, { status: "done", resultPath: zipPath, skipped });
   } catch (err) {
     updateJob(jobId, { status: "error", error: err instanceof Error ? err.message : String(err) });
+  } finally {
+    if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+/** Writes one built file into the job's folder. The on-disk name is the index, since product codes and category names may hold path characters. */
+async function saveFile(workDir: string, index: number, name: string, buffer: Buffer): Promise<BuiltFile> {
+  const path = join(workDir, String(index));
+  await writeFile(path, buffer);
+  return { name, path };
 }
 
 async function toOutputBuffer(pptxBuffer: Buffer, format: "pptx" | "pdf"): Promise<Buffer> {
   if (format !== "pdf") return pptxBuffer;
-  return conversionLimiter.run(() => runConversion(pptxBuffer));
+  return runConversion(pptxBuffer);
 }
 
 /** "zip" mode: one standalone file per product. */
@@ -65,14 +78,15 @@ async function buildPerProductFiles(
   jobId: string,
   products: DatasheetProductRow[],
   params: BulkJobParams,
-  skipped: SkippedEntry[]
+  skipped: SkippedEntry[],
+  workDir: string
 ): Promise<BuiltFile[]> {
-  const results = await mapWithConcurrency(products, CONCURRENCY, async (product) => {
+  const results = await mapWithConcurrency(products, CONCURRENCY, async (product, index) => {
     try {
       const data = await mapProductToDatasheetData(product);
       const pptxBuffer = await buildProductDatasheetPptx(data);
       const buffer = await toOutputBuffer(pptxBuffer, params.format);
-      return { name: `${data.productCode}.${params.format}`, buffer } satisfies BuiltFile;
+      return await saveFile(workDir, index, `${data.productCode}.${params.format}`, buffer);
     } catch (err) {
       skipped.push({
         productCode: product.productId,
@@ -98,7 +112,8 @@ async function buildCombinedFiles(
   jobId: string,
   products: DatasheetProductRow[],
   params: BulkJobParams,
-  skipped: SkippedEntry[]
+  skipped: SkippedEntry[],
+  workDir: string
 ): Promise<BuiltFile[]> {
   const groups = new Map<string, DatasheetProductRow[]>();
   for (const product of products) {
@@ -137,7 +152,7 @@ async function buildCombinedFiles(
 
     const pptxBuffer = (await pres.write({ outputType: "nodebuffer" })) as Buffer;
     const buffer = await toOutputBuffer(pptxBuffer, params.format);
-    files.push({ name: `${categoryName}.${params.format}`, buffer });
+    files.push(await saveFile(workDir, files.length, `${categoryName}.${params.format}`, buffer));
   }
 
   return files;

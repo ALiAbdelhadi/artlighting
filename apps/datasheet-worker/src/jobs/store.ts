@@ -69,6 +69,8 @@ export async function deleteJob(id: string): Promise<void> {
 function sweepExpiredJobs(): void {
   const now = Date.now();
   for (const [id, job] of jobs) {
+    // A long bulk run can outlive the TTL; deleting it mid-flight loses the result.
+    if (job.status === "running" || job.status === "queued") continue;
     if (now - job.createdAt > JOB_TTL_MS) {
       void deleteJob(id);
     }

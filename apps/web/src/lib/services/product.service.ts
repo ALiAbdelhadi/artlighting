@@ -218,11 +218,13 @@ export function transformToLocalizedProduct(
  * A product page is asked this before it reads the product: a code that
  * looks right but does not exist used to cost two queries and leave a
  * cache entry of its own, once per made-up code. It is refreshed with the
- * rest of the catalogue (an admin write, or within the hour), the same
+ * rest of the catalogue (an admin write, or within a day), the same
  * moment a new product appears in the shop.
  */
 async function knownProductCodes(): Promise<Set<string>> {
-  "use cache";
+  // Remote: in-memory, every fresh serverless instance re-read every code
+  // for each made-up product URL a crawler tried.
+  "use cache: remote";
   cacheTag(CATALOGUE_TAG);
   cacheLife("catalogue");
   const rows = await prisma.product.findMany({

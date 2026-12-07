@@ -21,16 +21,17 @@ export async function saveConfig({
   if (!Number.isInteger(requested) || requested < 1) {
     return { success: false, error: "Invalid quantity", configuration: null }
   }
-  // Guests can call this too, so it is keyed by IP: the generous API limit.
-  if (!(await limitAction("api"))) {
+  // Read before the limit, so a signed-in buyer is counted as themselves
+  // and not with everyone behind the same address. Guests are keyed by IP.
+  const { userId } = await auth()
+  if (!(await limitAction("api", userId))) {
     return { success: false, error: "Too many requests", configuration: null }
   }
   const quantity = Math.min(100, requested)
   try {
     // One read: the row, with its owner, so the ownership check and the
     // pricing inputs come from the same query.
-    const [{ userId }, guestToken, config] = await Promise.all([
-      auth(),
+    const [guestToken, config] = await Promise.all([
       readGuestToken(),
       prisma.configuration.findUnique({
         where: { id: configId },

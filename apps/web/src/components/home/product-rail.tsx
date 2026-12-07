@@ -2,7 +2,7 @@ import { RailScroller } from "./rail-scroller";
 import ProductCard from "@/components/product-card/product-card";
 import { SECTION_FRAME, SectionHeading } from "@/components/section-heading";
 import type { ReactNode } from "react";
-import type { ShopCard } from "@/lib/shop.server";
+import type { IndexCard } from "@/lib/search-index";
 
 /**
  * A titled row of products that scrolls sideways.
@@ -29,7 +29,8 @@ export function ProductRail({
   hrefLabel?: string;
   /** In place of the link — the recently-viewed rail's "clear". */
   action?: ReactNode;
-  products: ShopCard[];
+  /** A ShopCard is one too; the recently-viewed rail passes the slimmer index card. */
+  products: IndexCard[];
   locale: string;
 }) {
   if (products.length === 0) return null;

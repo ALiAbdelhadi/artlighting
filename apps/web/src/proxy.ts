@@ -230,38 +230,60 @@ function legacyUrl(pathname: string): string | null {
  * where it does something.
  *
  * - /api is left out: it lives outside [locale].
+ * - A path with a dot is left out: a file in /public, or a scanner probing
+ *   for /.env or /wp-login.php. Under a locale those reach the catch-all
+ *   route, a prerendered 404 page (app/[locale]/[...rest]).
  * - Router prefetches and server-action POSTs are left out: they come from
  *   a page this proxy already handled (locale prefix and redirects are in
  *   place), and a page full of product cards prefetches dozens of links.
  * - A prerendered page under a locale (the home page, the content pages, a
  *   well-formed product URL) is left out when the browser already carries
  *   what the proxy would give it. For such a path the function above
- *   redirects and rewrites nothing; all it can do is set a cookie. So it
- *   runs there only when one is due: the signed-in marker disagrees with the
- *   session cookie, or next-intl would write its locale cookie (the rules of
- *   its syncCookie, entry by entry below). A first visit with no cookies at
- *   all, which is every crawler and bot request, gets those pages straight
- *   from the CDN. The guest cookie is not set here (see lib/guest-token.ts).
- *   The locale of a render does not come from here: i18n/request.ts reads
- *   it from the [locale] segment.
+ *   redirects and rewrites nothing; all it can do is set the signed-in
+ *   marker. So it runs there only when that is due: the marker disagrees
+ *   with the session cookie. A visit with neither, which is every crawler
+ *   and bot request, gets those pages straight from the CDN. next-intl
+ *   writes no locale cookie (see i18n/routing.ts), and the guest cookie is
+ *   not set here (see lib/guest-token.ts). The locale of a render does not
+ *   come from here: i18n/request.ts reads it from the [locale] segment.
+ * - /<locale>/products runs only when its query can be a cached shelf
+ *   (lib/shop-query.ts, isShelfQuery), the one thing the proxy does there
+ *   (shelfPath). A search or price in the query rules that out, so such a
+ *   request goes straight to the page. A brand does not: one brand is a
+ *   shelf (the legacy /category/<brand> redirects land there).
  *
  * Next reads this at build time, so everything is a literal: the cookie
- * names are SIGNED_IN_HINT, Better Auth's session cookie
- * (plain and __Secure-) and next-intl's NEXT_LOCALE. The list of
- * prerendered paths fails safe: a page missing from it still goes through
- * the proxy, as every page did before.
+ * names are SIGNED_IN_HINT and Better Auth's session cookie (plain and
+ * __Secure-); the query keys are the ones lib/shop-query.ts reads. The list
+ * of prerendered paths fails safe: a page missing from it still goes
+ * through the proxy, as every page did before.
  */
 export const config = {
   matcher: [
-    // Everything that is not one of the prerendered paths: always. A product
-    // path is skipped only in lower case; any other case comes through here
-    // to be redirected (lowercaseProductUrl).
+    // Everything that is not one of the prerendered paths or the shop:
+    // always. A product path is skipped only in lower case; any other case
+    // comes through here to be redirected (lowercaseProductUrl).
     {
-      source: "/((?!api|trpc|_next|_vercel|.*\\..*|(?:en|ar)(?:/(?:about-us|blog|contact-us|faqs|privacy|returns|services|shipping|terms|warranty|all-projects|applications|lighting-guide|new-collection)|/category/(?:balcom|mister-led)/(?:indoor|outdoor|chandelier)/[a-z0-9_-]{1,64}/[a-z0-9_-]{1,64})?$).*)",
+      source: "/((?!api|trpc|_next|_vercel|.*\\..*|(?:en|ar)(?:/(?:about-us|blog|contact-us|faqs|privacy|returns|services|shipping|terms|warranty|all-projects|applications|lighting-guide|new-collection|products)|/category/(?:balcom|mister-led)/(?:indoor|outdoor|chandelier)/[a-z0-9_-]{1,64}/[a-z0-9_-]{1,64})?$).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },
         { type: "header", key: "next-action" },
+      ],
+    },
+    // The shop, only while its query can still be a cached shelf: the keys
+    // below are the ones that rule a shelf out (lib/shop-query.ts,
+    // isShelfQuery), and with any of them the proxy has nothing to do here.
+    // A page, sort, sale or brand still can be a shelf, so those come through.
+    {
+      source: "/:locale(en|ar)/products",
+      missing: [
+        { type: "header", key: "next-router-prefetch" },
+        { type: "header", key: "purpose", value: "prefetch" },
+        { type: "header", key: "next-action" },
+        { type: "query", key: "q" },
+        { type: "query", key: "min" },
+        { type: "query", key: "max" },
       ],
     },
     // Any page: a session cookie without the signed-in marker, or the reverse.
@@ -294,58 +316,6 @@ export const config = {
         { type: "header", key: "next-action" },
         { type: "cookie", key: "__Secure-better-auth.session_token" },
         { type: "cookie", key: "better-auth.session_token" },
-      ],
-    },
-    // The locale cookie names the other language.
-    {
-      source: "/(en(?:/[^.]*)?)",
-      has: [{ type: "cookie", key: "NEXT_LOCALE", value: "ar" }],
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-        { type: "header", key: "next-action" },
-      ],
-    },
-    {
-      source: "/(ar(?:/[^.]*)?)",
-      has: [{ type: "cookie", key: "NEXT_LOCALE", value: "en" }],
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-        { type: "header", key: "next-action" },
-      ],
-    },
-    // No locale cookie, and the browser's languages may point to the other
-    // one: next-intl writes the cookie then. Wider than its own negotiation
-    // on purpose; an extra run costs one invocation, a missed one a cookie.
-    {
-      source: "/(en(?:/[^.]*)?)",
-      has: [{ type: "header", key: "accept-language", value: ".*ar.*" }],
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-        { type: "header", key: "next-action" },
-        { type: "cookie", key: "NEXT_LOCALE" },
-      ],
-    },
-    {
-      source: "/(ar(?:/[^.]*)?)",
-      has: [{ type: "header", key: "accept-language", value: "(?!ar).*" }],
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-        { type: "header", key: "next-action" },
-        { type: "cookie", key: "NEXT_LOCALE" },
-      ],
-    },
-    {
-      source: "/(ar(?:/[^.]*)?)",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-        { type: "header", key: "next-action" },
-        { type: "cookie", key: "NEXT_LOCALE" },
-        { type: "header", key: "accept-language" },
       ],
     },
   ],

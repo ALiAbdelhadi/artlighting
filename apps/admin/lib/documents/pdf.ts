@@ -16,20 +16,24 @@ export async function convertPptxToPdf(pptx: Buffer): Promise<PdfResult> {
   const workerSecret = process.env.DATASHEET_WORKER_SECRET;
   if (!workerUrl || !workerSecret) return { ok: false, reason: "notConfigured" };
 
-  let res: Response;
+  // The worker gives LibreOffice 60 s per conversion; this leaves room for
+  // the upload and a cold start on top, and stops a hung worker from holding
+  // this function until the platform limit. It covers the body read too.
+  const signal = AbortSignal.timeout(120_000);
   try {
-    res = await fetch(`${workerUrl}/convert`, {
+    const res = await fetch(`${workerUrl}/convert`, {
       method: "POST",
       headers: { "X-Datasheet-Worker-Secret": workerSecret, "Content-Type": PPTX_CONTENT_TYPE },
       body: new Uint8Array(pptx),
+      signal,
     });
+    if (!res.ok) {
+      console.error("document: PDF worker returned", res.status, await res.text());
+      return { ok: false, reason: "failed" };
+    }
+    return { ok: true, pdf: new Uint8Array(await res.arrayBuffer()) };
   } catch (err) {
     console.error("document: PDF worker request failed", err);
     return { ok: false, reason: "unreachable" };
   }
-  if (!res.ok) {
-    console.error("document: PDF worker returned", res.status, await res.text());
-    return { ok: false, reason: "failed" };
-  }
-  return { ok: true, pdf: new Uint8Array(await res.arrayBuffer()) };
 }

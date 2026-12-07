@@ -33,11 +33,6 @@ interface Product {
   /** The average of this product's reviews, or null with none yet. */
   ratingAverage?: number | null;
   ratingCount?: number;
-  /**
-   * The short description, rendered on the server from the product's specs
-   * by the same generator the product page uses (lib/card-description.ts).
-   */
-  description?: string;
   lightingTypeName?: string;
 }
 

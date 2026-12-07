@@ -1,6 +1,10 @@
 import type { ImageRef } from "@repo/datasheet";
 
 const FETCH_TIMEOUT_MS = 15_000;
+/** Well above an 8 MB admin upload; stops an endless body filling the server's memory. */
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+const MAX_REDIRECTS = 3;
+const CLOUDINARY_HOST = "res.cloudinary.com";
 
 /**
  * Where storefront-relative image paths are served from.
@@ -14,6 +18,64 @@ const FETCH_TIMEOUT_MS = 15_000;
 const STOREFRONT_BASE_URL = (
   process.env.STOREFRONT_BASE_URL ?? "https://artlighting-eg.com"
 ).replace(/\/$/, "");
+
+/**
+ * Where this server may fetch a picture from: Cloudinary, or the storefront
+ * (with or without "www", one of which redirects to the other). The URLs come
+ * from product images and quotation lines an admin types, so anything else
+ * would let one reach whatever this server can reach.
+ */
+export function isAllowedImageUrl(rawUrl: string): boolean {
+  let url: URL;
+  let storefront: URL;
+  try {
+    url = new URL(rawUrl);
+    storefront = new URL(STOREFRONT_BASE_URL);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password) return false;
+  if (url.hostname === CLOUDINARY_HOST) return url.protocol === "https:" && url.port === "";
+  const bare = (host: string) => host.replace(/^www\./, "");
+  return (
+    bare(url.host) === bare(storefront.host) &&
+    (url.protocol === "https:" || url.protocol === storefront.protocol)
+  );
+}
+
+/** fetch, with every redirect hop held to the same allow-list. */
+async function fetchAllowed(rawUrl: string): Promise<Response> {
+  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  let url = rawUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!isAllowedImageUrl(url)) throw new Error(`Image host is not allowed: "${url}"`);
+    const res = await fetch(url, { signal, redirect: "manual" });
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (!location) return res;
+    url = new URL(location, url).toString();
+  }
+  throw new Error(`Too many redirects for image "${rawUrl}"`);
+}
+
+/** The body, refused as soon as it passes the cap — a missing or false Content-Length included. */
+async function readCapped(res: Response, url: string): Promise<Buffer> {
+  const tooLarge = () => new Error(`Image at "${url}" is larger than ${MAX_IMAGE_BYTES} bytes`);
+  if (Number(res.headers.get("content-length")) > MAX_IMAGE_BYTES) throw tooLarge();
+  const reader = res.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks);
+    size += value.byteLength;
+    if (size > MAX_IMAGE_BYTES) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+}
 
 /**
  * Percent-encodes a relative path without destroying its slashes. Product
@@ -44,7 +106,7 @@ function toAbsoluteUrl(rawPath: string): string {
  * background removal. The product photography is Ali's to control.
  */
 async function toDataUri(url: string): Promise<ImageRef> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  const res = await fetchAllowed(url);
   if (!res.ok) {
     throw new Error(`Failed to fetch image "${url}": ${res.status} ${res.statusText}`);
   }
@@ -54,7 +116,7 @@ async function toDataUri(url: string): Promise<ImageRef> {
     // pptxgenjs would happily embed as a corrupt image.
     throw new Error(`Expected an image at "${url}" but got "${contentType}"`);
   }
-  const buffer = Buffer.from(await res.arrayBuffer());
+  const buffer = await readCapped(res, url);
   return { kind: "data", dataUri: `data:${contentType};base64,${buffer.toString("base64")}` };
 }
 

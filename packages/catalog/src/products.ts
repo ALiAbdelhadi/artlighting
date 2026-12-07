@@ -172,6 +172,8 @@ export async function applyBulkPrice(
 ): Promise<{ updated: number; unchanged: number }> {
   const op = bulkPriceOperationSchema.parse(operation);
 
+  // One sequential update per changed product: a full page of selected
+  // products can outlast Prisma's default 5 s interactive-transaction limit.
   return prisma.$transaction(async (tx) => {
     const { rows, missing } = await previewBulkPrice(productIds, op, tx);
     // Throwing rolls the transaction back, so a selection that named a
@@ -185,18 +187,18 @@ export async function applyBulkPrice(
         where: { id: change.productId },
         data: { price: change.newPrice },
       });
-      await tx.priceHistory.create({
-        data: {
-          productId: change.productId,
-          oldPrice: change.oldPrice,
-          newPrice: change.newPrice,
-          changedBy,
-        },
-      });
     }
+    await tx.priceHistory.createMany({
+      data: changes.map((change) => ({
+        productId: change.productId,
+        oldPrice: change.oldPrice,
+        newPrice: change.newPrice,
+        changedBy,
+      })),
+    });
 
     return { updated: changes.length, unchanged: rows.length - changes.length };
-  });
+  }, { timeout: 30_000 });
 }
 
 /**

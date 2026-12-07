@@ -30,7 +30,8 @@ const CartItemSchema = z.object({ itemId: z.string().min(1) });
 async function pricedCart(userId: string) {
   const drafts = await cartDrafts(userId);
   if (drafts.length === 0) return [];
-  const priced = await priceDrafts(drafts, { userId });
+  // Shown, not charged: the order is priced again from the database.
+  const priced = await priceDrafts(drafts, { userId, display: true });
   const byKey = new Map(priced.lines.map((line) => [line.id, line]));
 
   return drafts.map((draft) => {

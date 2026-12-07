@@ -10,6 +10,11 @@ import { buildQuotationXlsx } from "@/lib/quotations/xlsx";
 
 const XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
+// Building the PPTX plus the PDF conversion (the worker fetch is cut off at
+// 120 s) must fit inside this function's limit. 300 s is Vercel's default
+// under fluid compute, stated here so it does not depend on the project setting.
+export const maxDuration = 300;
+
 /** GET ?format=pptx|pdf|xlsx — the quotation as a file, rendered from what is saved. */
 export async function GET(req: Request, { params }: { params: Promise<{ quotationId: string }> }) {
   const t = await getTranslations("Quotations.documentErrors");

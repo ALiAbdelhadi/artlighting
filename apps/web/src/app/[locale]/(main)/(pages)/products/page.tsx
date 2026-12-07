@@ -10,7 +10,7 @@ import { getLocaleFromParams } from "@/lib/i18n/utils";
 import { constructMetadata } from "@/lib/metadata";
 import { formatNumber } from "@/lib/numbers";
 import { parseShopQuery, searchShop } from "@/lib/shop.server";
-import { isCacheableShopQuery, normalizeShopParams } from "@/lib/shop-query";
+import { isCacheableShopQuery, isShelfQuery, normalizeShopParams } from "@/lib/shop-query";
 import { clearFilters, removeParams, setParam, toggleParam, type ShopParams } from "@/lib/shop-url";
 import { SearchX, XIcon } from "lucide-react";
 import { Breadcrumbs } from "@/components/editorial/page-header";
@@ -99,10 +99,11 @@ export default function ShopPage({ params, searchParams }: Props) {
 async function ShopForUrl({ params, searchParams }: Props) {
   const locale = getLocaleFromParams(await params);
   const raw = normalizeShopParams(await searchParams);
-  // Cache only the finite landing shelves. Searches and filter combinations
-  // render over the cached catalogue without filling remote storage with
-  // a separate rendered tree for each combination.
-  if (!isCacheableShopQuery(parseShopQuery(raw))) return shopView(locale, raw);
+  // Cache only the finite shelves (a landing shelf with its sorts, sale
+  // toggle and first pages; see isShelfQuery). Searches and other filter
+  // combinations render over the cached catalogue index without filling
+  // remote storage with a separate rendered tree for each combination.
+  if (!isShelfQuery(parseShopQuery(raw))) return shopView(locale, raw);
   return <CachedShopView locale={locale} raw={raw} />;
 }
 
@@ -112,8 +113,8 @@ const ABOVE_THE_FOLD = 4;
 /**
  * The shop for one finite query, rendered once and cached (`"use cache: remote"`
  * keys on its arguments). The search params make the page itself per
- * request, but a hundred visitors on the same shelf — the first page, a
- * family, a lighting type — now share one render instead of each paying for 24
+ * request, but a hundred visitors on the same shelf — a family, a lighting
+ * type, its second page or price sort — now share one render instead of each paying for 24
  * cards and the facets. Tracking parameters are dropped first so they do
  * not split the cache.
  */

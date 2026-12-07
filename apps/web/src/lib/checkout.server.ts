@@ -4,6 +4,7 @@ import {
   sellableFrom,
   claimOrderDiscounts,
   discountsForCart,
+  discountsForCartDisplay,
   DiscountUnavailableError,
   holdDiscount,
   InsufficientStockError,
@@ -19,6 +20,8 @@ import { imageUrls, productImageSelect } from "@/lib/product-images";
 import type { OrderView } from "@/lib/order-view";
 import { formatNumber } from "@/lib/numbers";
 import { familySlug } from "@repo/catalog/families";
+import { ownsConfiguration, readGuestToken } from "@/lib/guest-token";
+import { automaticDiscountSnapshot } from "@/lib/promotions.server";
 
 /**
  * Checkout: from what the customer chose to an order, priced on the server.
@@ -90,10 +93,11 @@ function configurationSelect() {
   };
 }
 
-type ConfigurationRow = NonNullable<Awaited<ReturnType<typeof loadConfiguration>>>;
+type ConfigurationRow = Omit<NonNullable<Awaited<ReturnType<typeof loadConfiguration>>>, "guestToken">;
 
 async function loadConfiguration(id: string) {
-  return prisma.configuration.findUnique({ where: { id }, select: configurationSelect() });
+  // With the guest token, which only the ownership check reads.
+  return prisma.configuration.findUnique({ where: { id }, select: { ...configurationSelect(), guestToken: true } });
 }
 
 /** One product about to be priced: what it is, how it is configured, how many. */
@@ -160,12 +164,21 @@ export async function cartDrafts(userId: string): Promise<LineDraft[]> {
   }));
 }
 
-/** Prices lines together — one engine call, the same one the order is placed with. */
+/**
+ * Prices lines together — one engine call, the same one the order is placed with.
+ *
+ * `display` is for a cart that is only shown (the drawer): its automatic
+ * discounts may come from the storefront cache. Placing an order never sets
+ * it, and a coupon is read from the database whatever it says.
+ */
 export async function priceDrafts(
   drafts: LineDraft[],
-  options: { userId: string; email?: string | null; coupon?: string | null; shipping?: string } ,
+  options: { userId: string; email?: string | null; coupon?: string | null; shipping?: string; display?: boolean },
 ): Promise<PricingResult> {
-  const rules = await discountsForCart(options.coupon ?? null, prisma);
+  const rules =
+    options.display && !options.coupon
+      ? await discountsForCartDisplay(automaticDiscountSnapshot, prisma)
+      : await discountsForCart(options.coupon ?? null, prisma);
   const redemptions = options.email
     ? await redemptionsByCustomer({ userId: options.userId, email: options.email }, prisma)
     : {};
@@ -208,9 +221,11 @@ async function draftsFor(userId: string, source: CheckoutSource): Promise<LineDr
 
   const configuration = await loadConfiguration(source.configurationId);
   if (!configuration) throw new CheckoutError("not_found");
-  // A configuration belongs to whoever touched it first; another customer's
-  // id in the request is not a way to buy at their configured price.
-  if (configuration.userId && configuration.userId !== userId) throw new CheckoutError("not_yours");
+  // Another customer's id in the request is not a way to order what they
+  // configured; a guest's row belongs to the browser that made it.
+  if (!ownsConfiguration(configuration, { userId, guestToken: await readGuestToken() })) {
+    throw new CheckoutError("not_yours");
+  }
 
   const product = await loadProduct({ productId: configuration.productId });
   if (!product) throw new CheckoutError("not_found");
@@ -237,7 +252,10 @@ export async function placeOrder(
   source: CheckoutSource,
   options: { coupon?: string | null; customerLanguage?: string } = {},
 ): Promise<number> {
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  const user = await prisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { email: true, name: true, phoneNumber: true },
+  });
   const drafts = await draftsFor(userId, source);
   if (drafts.some((draft) => !draft.product.isActive)) throw new CheckoutError("unavailable");
   // Priced by specification and quantity: quoted by the sales team, never ordered here.
@@ -348,7 +366,10 @@ export interface AddressInput {
  * order is not this customer's, which callers answer like a missing one.
  */
 export async function saveShippingAddress(orderId: number, userId: string, input: AddressInput): Promise<boolean> {
-  const order = await prisma.order.findFirst({ where: { id: orderId, userId, isCompleted: false } });
+  const order = await prisma.order.findFirst({
+    where: { id: orderId, userId, isCompleted: false },
+    select: { id: true },
+  });
   if (!order) return false;
 
   const address = await prisma.shippingAddress.upsert({

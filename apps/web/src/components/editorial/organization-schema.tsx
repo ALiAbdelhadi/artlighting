@@ -19,7 +19,7 @@ export function OrganizationSchema({ locale }: { locale: string }) {
         name: ar ? "آرت لايتنج" : COMPANY.name,
         legalName: COMPANY.legalName,
         url: absoluteUrl(locale),
-        logo: assetUrl(ar ? "/logo-ar.png" : "/logo-en.png"),
+        logo: assetUrl(ar ? "/brand/logo-ar-192.png" : "/brand/logo-en-192.png"),
         image: assetUrl("/balcom-landing/landing4.jpg"),
         foundingDate: String(COMPANY.founded),
         telephone: COMPANY.phones.showroom,

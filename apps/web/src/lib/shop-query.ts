@@ -21,6 +21,9 @@ export interface ShopQuery {
   q: string;
 }
 
+/** The brands the shop filters by; any other `brand=` value is dropped. */
+export const SHOP_BRANDS = ["balcom", "mister-led"] as const;
+
 const SORTS: ShopSort[] = [
   "featured",
   "price-asc",
@@ -51,7 +54,7 @@ export function parseShopQuery(
     families: list("family")
       .map(familyFromSlug)
       .filter((f): f is ProductFamily => f !== null),
-    brands: list("brand").filter((b) => b === "balcom" || b === "mister-led"),
+    brands: list("brand").filter((b) => (SHOP_BRANDS as readonly string[]).includes(b)),
     types: list("type"),
     onSale: list("sale")[0] === "1",
     priceMin: number("min"),
@@ -83,7 +86,10 @@ export function normalizeShopParams(params: ShopParams): ShopParams {
   return result;
 }
 
-/** Only the finite public landing shelves belong in the remote render cache. */
+/**
+ * The finite public landing shelves: the indexable ones (the rest are
+ * noindex), and the base of every cached shelf (see isShelfQuery).
+ */
 export function isCacheableShopQuery(query: ShopQuery): boolean {
   return (
     !query.q &&
@@ -96,5 +102,31 @@ export function isCacheableShopQuery(query: ShopQuery): boolean {
     query.families.length <= 1 &&
     query.types.length <= 1 &&
     query.types.every((id) => LIGHTING_TYPES.some((type) => type.id === id && type.family === query.families[0]))
+  );
+}
+
+/**
+ * The most result pages a shelf is cached for. The proxy cannot know a
+ * shelf's real page count, and a page past the last renders the last, so
+ * the cap keeps a crawler stepping through `page=` from minting cache
+ * entries without end. 8 pages of 24 is beyond today's catalogue (about
+ * 5); anything past it still works, rendered per request.
+ */
+export const MAX_SHELF_PAGE = 8;
+
+/**
+ * A landing shelf with at most one brand, any sort, the on-sale toggle and
+ * an early page: a finite set (the brands are SHOP_BRANDS; an unknown one
+ * never gets this far), so each is rendered once and cached (the shelf
+ * route and the remote render cache) instead of per request. One brand is
+ * what the legacy /category/<brand> redirects and the about-us brand links
+ * land on. Indexing is unchanged: only isCacheableShopQuery's shelves are
+ * indexable, these stay noindex.
+ */
+export function isShelfQuery(query: ShopQuery): boolean {
+  return (
+    query.page <= MAX_SHELF_PAGE &&
+    query.brands.length <= 1 &&
+    isCacheableShopQuery({ ...query, page: 1, sort: "featured", onSale: false, brands: [] })
   );
 }

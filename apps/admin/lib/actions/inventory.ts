@@ -5,7 +5,7 @@ import { prisma } from "@repo/database";
 import { requirePermission } from "@/lib/auth";
 import { getTranslations } from "next-intl/server";
 import { revalidatePath } from "next/cache";
-import { revalidateStorefront } from "@/lib/storefront";
+import { revalidateStorefrontProduct } from "@/lib/storefront";
 import { ActionError, run } from "./result";
 
 /**
@@ -31,7 +31,7 @@ export async function receiveStock(variantId: string, quantity: number, reason?:
     quantityOrThrow(quantity, t("quantityInvalid"));
 
     const level = await catalog.receiveStock(variantId, quantity, admin.id, reason);
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ variants: { some: { id: variantId } } });
     revalidatePath("/dashboard/inventory");
     return level;
   });
@@ -52,7 +52,7 @@ export async function setCountedStock(variantId: string, countedOnHand: number, 
 
     try {
       const level = await catalog.setCountedStock(variantId, countedOnHand, admin.id, reason);
-      revalidateStorefront();
+      await revalidateStorefrontProduct({ variants: { some: { id: variantId } } });
       revalidatePath("/dashboard/inventory");
       // Null means the count agreed with the system; nothing was written.
       return level;

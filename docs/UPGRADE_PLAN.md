@@ -903,7 +903,7 @@ Order matters. Each step is its own commit, and the repo builds after every one.
    - Clerk leftovers: `turbo.json` env, comments, and the catch-all route names (`sign-in/[[...sign-in]]` → `sign-in`)
    - `tsbuildinfo` files (untracked)
    - the dead `db:seed` / `import:products` scripts, which are either implemented or removed
-   - `add-performance-indexes.sql` is kept until Phase 6 (search)
+   - ~~`add-performance-indexes.sql` is kept until Phase 6 (search)~~ — deleted in December 2026: no query used its indexes (docs/api-audit-2026-12.md)
 6. **Environment:**
    - `.env.example` at the root, per app and for the worker, every variable commented (the web/admin auth ones exist since the hotfix)
    - `turbo.json` `build.env` / `globalEnv` corrected
@@ -1010,7 +1010,7 @@ Order matters. Each step is its own commit, and the repo builds after every one.
 2. Prices: `packages/pricing` on product cards, product pages and the cart. Struck-through compare-at price, a "-20%" badge, and the automatic discount label.
 3. Cart and checkout: coupon field, server-validated totals, stock state (in stock / low / out), and address book.
 4. Cloudinary-optimized images (`next/image` with a Cloudinary loader: `f_auto,q_auto`, responsive widths).
-5. Search and filters: Postgres full-text search (turning `add-performance-indexes.sql` into a migration, with Arabic normalization of alef/ya/ta-marbuta) plus facets for category, brand, IP, color temperature and price range.
+5. Search and filters: Postgres full-text search (its indexes in a migration, with Arabic normalization of alef/ya/ta-marbuta) plus facets for category, brand, IP, color temperature and price range.
 6. Customer account: profile, addresses, order history and detail, quotations.
 7. "Request a quotation" (from the product page or the cart): creates a DRAFT quotation in the admin and emails staff.
 8. Download-datasheet button: serves the latest generated (English) datasheet on both locales, generating and caching it if it is missing.

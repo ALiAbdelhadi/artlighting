@@ -65,14 +65,6 @@ export const rateLimiters = {
     prefix: "ratelimit:review",
   }),
 
-  // Search endpoints (50 requests per minute)
-  search: new Ratelimit({
-    redis,
-    limiter: Ratelimit.slidingWindow(50, "1 m"),
-    analytics: false,
-    prefix: "ratelimit:search",
-  }),
-
   // Sign-up and password reset, per IP: each call writes an account or sends
   // a mail from the shop's own sender, and nobody needs more by hand.
   authEmail: new Ratelimit({
@@ -128,6 +120,9 @@ export async function applyRateLimit(
   request: NextRequest,
   limiterType: keyof typeof rateLimiters = "api"
 ): Promise<NextResponse | null> {
+  // No Upstash configured: allow, like limitKey (each call would otherwise
+  // be a failed request to an empty URL before failing open).
+  if (!rest) return null;
   const ip = getClientIp(request.headers);
   const limiter = rateLimiters[limiterType];
 
@@ -160,25 +155,6 @@ export async function applyRateLimit(
     console.error("Rate limiting error:", error);
     return null;
   }
-}
-
-/**
- * Middleware wrapper for rate limiting
- * Use this in your API routes
- */
-export function withRateLimit(
-  handler: (request: NextRequest) => Promise<NextResponse>,
-  limiterType: keyof typeof rateLimiters = "api"
-) {
-  return async (request: NextRequest): Promise<NextResponse> => {
-    const rateLimitResult = await applyRateLimit(request, limiterType);
-    
-    if (rateLimitResult) {
-      return rateLimitResult;
-    }
-
-    return handler(request);
-  };
 }
 
 /**
@@ -242,39 +218,4 @@ function getClientIp(headers: Headers): string {
   }
   
   return "127.0.0.1";
-}
-
-/**
- * Check rate limit without applying it
- * Useful for displaying rate limit info to users
- */
-export async function checkRateLimit(
-  identifier: string,
-  limiterType: keyof typeof rateLimiters = "api"
-): Promise<{
-  allowed: boolean;
-  limit: number;
-  remaining: number;
-  reset: number;
-}> {
-  const limiter = rateLimiters[limiterType];
-  
-  try {
-    const { success, limit, reset, remaining } = await limiter.limit(identifier);
-    
-    return {
-      allowed: success,
-      limit,
-      remaining,
-      reset,
-    };
-  } catch (error) {
-    console.error("Rate limit check error:", error);
-    return {
-      allowed: true,
-      limit: 0,
-      remaining: 0,
-      reset: 0,
-    };
-  }
 }

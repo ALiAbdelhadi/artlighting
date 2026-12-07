@@ -6,7 +6,9 @@ import { getLocaleFromParams } from "@/lib/i18n/utils"
 import { redirect } from "@/i18n/navigation"
 import { PagePropsTypes } from "@/types"
 import type { Metadata } from "next"
-import { getTranslations } from "next-intl/server"
+import { pickCheckoutMessages } from "@/i18n/client-messages"
+import { NextIntlClientProvider } from "next-intl"
+import { getMessages, getTranslations } from "next-intl/server"
 import { notFound } from "next/navigation"
 import { Suspense } from "react"
 import ThankYou from "./thank-you"
@@ -31,11 +33,17 @@ export default async function Page({ params, searchParams }: PagePropsTypes) {
   // Not confirmed yet: the review step is where it is confirmed.
   if (!order.isCompleted) redirect({ href: `/complete?orderId=${order.id}`, locale })
 
-  const t = await getTranslations({ locale, namespace: "thankYou" })
+  const [t, messages] = await Promise.all([
+    getTranslations({ locale, namespace: "thankYou" }),
+    getMessages({ locale }),
+  ])
 
   return (
     <>
-      <ThankYou order={toOrderView(order, locale)} />
+      {/* The thank-you strings are sent only here (see CHECKOUT_NAMESPACES). */}
+      <NextIntlClientProvider locale={locale} messages={pickCheckoutMessages(messages)}>
+        <ThankYou order={toOrderView(order, locale)} />
+      </NextIntlClientProvider>
       <Suspense fallback={null}>
         <ShopRail id="more" locale={locale} title={t("moreTitle")} subtitle={t("moreSub")} hrefLabel={t("moreLink")} />
       </Suspense>

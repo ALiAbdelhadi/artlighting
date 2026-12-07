@@ -16,6 +16,12 @@ import { ProductsTable, type ProductRow } from "./products-table";
 
 const LOW_STOCK_THRESHOLD = 5;
 
+// The catalogue-sheet import is a server action on this page and takes its
+// time limit from here: a large sheet runs one transaction per 25 rows, each
+// allowed 60 s. 300 s is Vercel's default under fluid compute, stated here so
+// the import does not depend on the project setting.
+export const maxDuration = 300;
+
 /** Columns a URL may sort by. `created` has no column: it is the default order. */
 const SORTABLE = {
   product: (desc: boolean) => ({ productName: dir(desc) }),

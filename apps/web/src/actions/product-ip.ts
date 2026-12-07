@@ -18,7 +18,16 @@ export const updateProductIP = async ({
     // Only the visitor's own configuration; anyone else's reads as missing.
     const ownId = await editableConfigurationId(configId);
     const configuration = ownId
-      ? await prisma.configuration.findUnique({ where: { id: ownId } })
+      ? await prisma.configuration.findUnique({
+          where: { id: ownId },
+          select: {
+            productId: true,
+            quantity: true,
+            lampPriceIncrease: true,
+            discount: true,
+            shippingPrice: true,
+          },
+        })
       : null;
 
     if (!configuration) {

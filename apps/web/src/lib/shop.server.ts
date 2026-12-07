@@ -8,11 +8,10 @@ import { prisma } from "@repo/database";
 import {
   sellableFrom,
   inventorySelect,
-  productBulbSelect,
   productDiscountRates,
+  productFamilies,
   type ProductFamily,
 } from "@repo/catalog";
-import { bulbChoices } from "@repo/catalog/bulb-pricing";
 import {
   applyRate,
   money,
@@ -22,18 +21,12 @@ import {
 } from "@repo/money";
 import { imageUrls, productImageSelect } from "@/lib/product-images";
 import {
-  localizeSpecGroups,
-  specGroupSelect,
-  specsByKey,
-} from "@/lib/spec-groups";
-import { CARD_SPEC_KEYS, cardDescription } from "@/lib/card-description";
-import {
   CARDS_TAG,
   CATALOGUE_TAG,
+  cardsTag,
   catalogueCacheLife,
 } from "@/lib/cache.server";
 import { cacheTag } from "next/cache";
-import { getTranslations } from "next-intl/server";
 
 /**
  * The shop: every active product, filtered, faceted and sorted.
@@ -48,23 +41,24 @@ import { getTranslations } from "next-intl/server";
  * move into SQL. The card shape is built here once, so this page, the home
  * page and anything after them render the same product the same way.
  *
- * That one query is cached (see catalogueCards): every listing below reads
- * the same in-memory array instead of loading the whole catalogue, with
- * every relation, once per request.
+ * That one query is cached (see catalogueCards), and the listings below
+ * read slices of it — one family's cards, a slim index for filtering, the
+ * home page's rails — each its own small cache entry, so a render reads
+ * what it shows rather than the whole catalogue.
  */
 
-import { isCacheableShopQuery, type ShopQuery } from "./shop-query";
+import { type ShopQuery } from "./shop-query";
 export { parseShopQuery, type ShopQuery, type ShopSort } from "./shop-query";
 
 /**
  * Only what a card, the facets and the sorts read. It used to `include`
  * every Product column (cost price and all), the whole lighting-type row,
  * every image and every spec of every product — ~120 times — when a card
- * shows two images and a one-line description built from five specs.
+ * shows two images, a name and a price. (It also read each product's spec
+ * tree and bulbs for a one-line description the card stopped showing; that
+ * was most of this query and of every cached card.)
  */
 function cardSelect(locale: string) {
-  const specs = specGroupSelect(locale);
-  const cardSpecs = { key: { in: CARD_SPEC_KEYS } };
   return {
     id: true,
     productId: true,
@@ -73,7 +67,6 @@ function cardSelect(locale: string) {
     price: true,
     sectionType: true,
     spotlightType: true,
-    hNumber: true,
     ratingAverage: true,
     ratingCount: true,
     featured: true,
@@ -96,15 +89,6 @@ function cardSelect(locale: string) {
       select: { inventory: inventorySelect() },
       take: 1,
     },
-    specGroups: {
-      ...specs,
-      where: { items: { some: cardSpecs } },
-      select: {
-        ...specs.select,
-        items: { ...specs.select.items, where: cardSpecs },
-      },
-    },
-    bulbs: productBulbSelect(),
     lightingtype: {
       select: {
         name: true,
@@ -119,27 +103,26 @@ function cardSelect(locale: string) {
 }
 
 type CardRow = Awaited<ReturnType<typeof loadCardRows>>[number];
-type DescriptionTranslator = Parameters<typeof cardDescription>[1];
 
-async function loadCardRows(locale: string) {
+async function loadCardRows(locale: string, family: ProductFamily) {
   return prisma.product.findMany({
-    where: { isActive: true, deletedAt: null },
+    where: { isActive: true, deletedAt: null, sectionType: family },
     select: cardSelect(locale),
     orderBy: [{ featured: "desc" }, { createdAt: "desc" }],
   });
 }
 
 /**
- * Every active product as a card, in the admin's order (featured, then
- * newest) — cached per locale.
+ * One family's cards, in the admin's order (featured, then newest) — the
+ * related rail, any page of cards, and what catalogueCards is made of.
+ * Cached per family and locale.
  *
  * Before this, the home page, the shop (on every filter, sort and page
  * change), each application page, each product page's related rail and
  * the recently-viewed rail each loaded the whole catalogue with all its
  * relations, plus the live discounts, on every request. Under 50
  * concurrent visitors that was ~2 pages a second at ~20 s each. Now it
- * is one query per locale per cache lifetime; the admin and the checkout
- * drop it early through the CATALOGUE tag.
+ * is one query per family and locale per cache lifetime.
  *
  * Remote, not in-memory: a plain "use cache" entry lives in one serverless
  * instance, so every new instance reloaded the whole catalogue. Under a
@@ -147,30 +130,51 @@ async function loadCardRows(locale: string) {
  * the database's monthly transfer allowance in hours. The remote entry is
  * shared by every instance (Vercel's runtime cache; self-hosted, the
  * handler in next.config.ts).
+ *
+ * Tagged with its own family and not CARDS: a product page reads only this
+ * slice, so a review or a low-stock order in one family leaves the other
+ * families' product pages alone.
+ */
+export async function familyCards(
+  family: ProductFamily,
+  locale: string,
+): Promise<ShopCard[]> {
+  "use cache: remote";
+  cacheTag(CATALOGUE_TAG, cardsTag(family));
+  await catalogueCacheLife();
+  const rows = await loadCardRows(locale, family);
+  const rates = await productDiscountRates(rows, prisma);
+  return rows.map((row) => toCard(row, locale, rates[row.id] ?? serializeRate(0)));
+}
+
+/**
+ * Every active product as a card, in the admin's order — cached per locale.
+ *
+ * Made of the family slices, whose tags and lifetime it inherits (as does
+ * everything built on it), so dropping `cards:<family>` drops this too.
+ *
+ * It is one large entry, so storefront renders read the slices of it
+ * (familyCards, catalogueIndex, homeData, applicationCards) instead; this
+ * whole read is for filling those and for once-a-day consumers.
  */
 export async function catalogueCards(locale: string): Promise<ShopCard[]> {
   "use cache: remote";
   cacheTag(CATALOGUE_TAG, CARDS_TAG);
   await catalogueCacheLife();
-  const [rows, t] = await Promise.all([
-    loadCardRows(locale),
-    getTranslations({ locale, namespace: "product-description" }),
-  ]);
-  const rates = await productDiscountRates(rows, prisma);
-  // The keys are built at run time (`opening.${family}`), so the typed translator is widened here.
-  const describe = t as unknown as DescriptionTranslator;
-  return rows.map((row) =>
-    toCard(row, locale, rates[row.id] ?? serializeRate(0), describe),
+  const families = await Promise.all(
+    productFamilies.map((family) => familyCards(family, locale)),
   );
+  return families
+    .flat()
+    .sort(
+      (a, b) =>
+        Number(b.featured) - Number(a.featured) ||
+        b.createdAt.localeCompare(a.createdAt),
+    );
 }
 
-/** One product as every card renders it — no spec tree, no bulbs: the description is built here. */
-function toCard(
-  row: CardRow,
-  locale: string,
-  rate: string,
-  t: DescriptionTranslator,
-) {
+/** One product as every card renders it. */
+function toCard(row: CardRow, locale: string, rate: string) {
   const translation = row.translations?.[0];
   // What the shopper actually pays — the figure a price sort must use, or a
   // 30%-off chandelier sorts as though it cost its list price.
@@ -205,22 +209,76 @@ function toCard(
     createdAt: row.createdAt.toISOString(),
     lightingTypeName,
     lightingTypeSlug: row.spotlightType,
-    // The same generator the product page uses, so the two cannot disagree.
-    description: cardDescription(
-      {
-        family: row.sectionType,
-        lightingTypeName,
-        hNumber: row.hNumber,
-        bulbChoices: bulbChoices(row.bulbs, row.hNumber, locale),
-        specs: specsByKey(localizeSpecGroups(row.specGroups ?? [], locale)),
-      },
-      t,
-      locale,
-    ),
   };
 }
 
 export type ShopCard = ReturnType<typeof toCard>;
+
+/*
+ * Slices of catalogueCards, each its own remote entry under the same tags,
+ * so a reader pulls what it renders instead of the whole catalogue (~120
+ * cards with images, per locale). A slice is filled once per cache
+ * lifetime; every read after that is small.
+ */
+
+/** What the shop filters, facets and sorts on — no images, description or list price. */
+export type ShopIndexRow = Pick<
+  ShopCard,
+  | "id"
+  | "productId"
+  | "productName"
+  | "brand"
+  | "sectionType"
+  | "lightingTypeSlug"
+  | "lightingTypeName"
+  | "effectivePrice"
+  | "discount"
+  | "quantity"
+  | "madeToOrder"
+  | "featured"
+  | "createdAt"
+>;
+
+/** Every active product as an index row, in the catalogue's order (featured, then newest). */
+export async function catalogueIndex(locale: string): Promise<ShopIndexRow[]> {
+  "use cache: remote";
+  cacheTag(CATALOGUE_TAG, CARDS_TAG);
+  await catalogueCacheLife();
+  return (await catalogueCards(locale)).map((card) => ({
+    id: card.id,
+    productId: card.productId,
+    productName: card.productName,
+    brand: card.brand,
+    sectionType: card.sectionType,
+    lightingTypeSlug: card.lightingTypeSlug,
+    lightingTypeName: card.lightingTypeName,
+    effectivePrice: card.effectivePrice,
+    discount: card.discount,
+    quantity: card.quantity,
+    madeToOrder: card.madeToOrder,
+    featured: card.featured,
+    createdAt: card.createdAt,
+  }));
+}
+
+/** The full cards for index rows, in their order, reading only the families they come from. */
+async function cardsFor(
+  rows: Pick<ShopCard, "id" | "sectionType">[],
+  locale: string,
+): Promise<ShopCard[]> {
+  if (rows.length === 0) return [];
+  const families = [
+    ...new Set(rows.map((row) => row.sectionType as ProductFamily)),
+  ];
+  const byId = new Map(
+    (await Promise.all(families.map((family) => familyCards(family, locale))))
+      .flat()
+      .map((card) => [card.id, card]),
+  );
+  // An entry filled between an invalidation and its sibling's refill may
+  // miss a row; the card is left out rather than the page failing.
+  return rows.flatMap((row) => byId.get(row.id) ?? []);
+}
 
 export interface Facet {
   value: string;
@@ -247,23 +305,27 @@ export async function searchShop(
   query: ShopQuery,
   locale: string,
 ): Promise<ShopResult> {
-  if (!isCacheableShopQuery(query))
-    return shopPage(await catalogueCards(locale), query, locale);
-  return cachedShop(query, locale);
+  // A shelf is cached one level up, as a whole rendered view
+  // (CachedShopView in products/page.tsx, "use cache: remote"). An
+  // in-memory cache here, inside that one, never hit on serverless and only
+  // added a discount-boundary read per fill.
+  return shopResult(query, locale);
 }
 
 /**
- * Cached per (query, locale): filtering, faceting and sorting ~120 cards is
- * cheap once, but not on every request of every visitor paging through the
- * same shelf.
+ * Filters, facets and sorts over the slim index, then loads full cards
+ * only for the page shown — from the families on that page.
  */
-async function cachedShop(
+async function shopResult(
   query: ShopQuery,
   locale: string,
 ): Promise<ShopResult> {
-  "use cache";
-  cacheTag(CATALOGUE_TAG, CARDS_TAG);
-  return shopPage(await catalogueCards(locale), query, locale);
+  const { products, ...result } = shopPage(
+    await catalogueIndex(locale),
+    query,
+    locale,
+  );
+  return { ...result, products: await cardsFor(products, locale) };
 }
 
 /**
@@ -273,40 +335,42 @@ async function cachedShop(
  * button before quote-only or unavailable products. Array sort is stable, so
  * within a tier the existing order (featured, then newest) is kept.
  */
-function buyTier(card: ShopCard): number {
+function buyTier(card: Pick<ShopCard, "quantity" | "madeToOrder">): number {
   if (card.quantity === 0) return 2;
   return card.madeToOrder ? 1 : 0;
 }
 
+/** One page of index rows for a query; the caller turns them into cards. */
 function shopPage(
-  all: ShopCard[],
+  all: ShopIndexRow[],
   query: ShopQuery,
   locale: string,
-): ShopResult {
+): Omit<ShopResult, "products"> & { products: ShopIndexRow[] } {
   const needle = query.q.toLocaleLowerCase(locale);
-  const priceOf = (card: ShopCard) => Number(card.effectivePrice);
+  const priceOf = (card: ShopIndexRow) => Number(card.effectivePrice);
 
   // Each test is named so a facet can ask "everything but me".
   const tests = {
-    family: (c: ShopCard) =>
+    family: (c: ShopIndexRow) =>
       query.families.length === 0 ||
       query.families.includes(c.sectionType as ProductFamily),
-    brand: (c: ShopCard) =>
+    brand: (c: ShopIndexRow) =>
       query.brands.length === 0 || query.brands.includes(c.brand),
-    type: (c: ShopCard) =>
+    type: (c: ShopIndexRow) =>
       query.types.length === 0 || query.types.includes(c.lightingTypeSlug),
-    sale: (c: ShopCard) => !query.onSale || money(c.discount).greaterThan(0),
-    price: (c: ShopCard) =>
+    sale: (c: ShopIndexRow) =>
+      !query.onSale || money(c.discount).greaterThan(0),
+    price: (c: ShopIndexRow) =>
       (query.priceMin === null || priceOf(c) >= query.priceMin) &&
       (query.priceMax === null || priceOf(c) <= query.priceMax),
-    text: (c: ShopCard) =>
+    text: (c: ShopIndexRow) =>
       !needle ||
       c.productName.toLocaleLowerCase(locale).includes(needle) ||
       c.productId.toLowerCase().includes(needle) ||
       (c.lightingTypeName ?? "").toLocaleLowerCase(locale).includes(needle),
   } as const;
   type TestName = keyof typeof tests;
-  const passes = (card: ShopCard, except?: TestName) =>
+  const passes = (card: ShopIndexRow, except?: TestName) =>
     (Object.keys(tests) as TestName[]).every(
       (name) => name === except || tests[name](card),
     );
@@ -317,8 +381,8 @@ function shopPage(
   // not make "indoor" read 0 — the standard reading, and the useful one.
   const tally = (
     except: TestName,
-    key: (c: ShopCard) => string,
-    label: (c: ShopCard) => string,
+    key: (c: ShopIndexRow) => string,
+    label: (c: ShopIndexRow) => string,
   ) => {
     const seen = new Map<string, Facet>();
     for (const card of all) {
@@ -416,11 +480,24 @@ export interface HomeData {
  * not move, and a retired product would have stayed on it. These rails
  * come from the data — the featured flag, the live discounts, the newest
  * rows — so the page changes when the catalogue does.
+ *
+ * Cached on its own (remote, per locale and rail length): the home page and
+ * every ShopRail fallback read ~30 cards, not the whole catalogue.
  */
 export async function homeData(
   locale: string,
   perRail = 10,
 ): Promise<HomeData> {
+  return cachedHomeData(locale, perRail);
+}
+
+async function cachedHomeData(
+  locale: string,
+  perRail: number,
+): Promise<HomeData> {
+  "use cache: remote";
+  cacheTag(CATALOGUE_TAG, CARDS_TAG);
+  await catalogueCacheLife();
   const all = await catalogueCards(locale);
 
   const saving = (card: ShopCard) =>
@@ -499,8 +576,9 @@ export async function relatedCards(
   locale: string,
   limit = 10,
 ): Promise<ShopCard[]> {
-  const cards = (await catalogueCards(locale)).filter(
-    (card) => card.sectionType === family && card.productId !== productId,
+  // Only the product's family: a related card is always one of its own.
+  const cards = (await familyCards(family, locale)).filter(
+    (card) => card.productId !== productId,
   );
 
   const rank = (card: ShopCard) =>
@@ -511,38 +589,39 @@ export async function relatedCards(
 }
 
 /**
- * Cards for a list of product codes, in the order given — for the
- * recently-viewed rail, whose order is the shopper's own. A code that is
- * no longer an active product is simply left out.
- */
-export async function cardsByProductIds(
-  productIds: string[],
-  locale: string,
-): Promise<ShopCard[]> {
-  if (productIds.length === 0) return [];
-  const byCode = new Map(
-    (await catalogueCards(locale)).map((card) => [card.productId, card]),
-  );
-  return productIds.flatMap((code) => byCode.get(code) ?? []);
-}
-
-/**
  * The products that serve an application: every card in one of its
  * families or lighting types, featured and in stock first. Interleaved by
  * type, so a space served by five types does not show ten of the one with
  * the most rows. Also returns how many active products each type holds,
  * so an application never links to a type with nothing in it.
+ *
+ * Cached on its own (remote, per arguments), and filled from the slim
+ * index plus the families of the cards it picks.
  */
 export async function applicationCards(
   { families = [], types }: { families?: ProductFamily[]; types: string[] },
   locale: string,
   limit = 12,
-): Promise<{
+): Promise<ApplicationCards> {
+  return cachedApplicationCards(families, types, locale, limit);
+}
+
+interface ApplicationCards {
   cards: ShopCard[];
   typeCounts: Record<string, number>;
   familyCounts: Partial<Record<ProductFamily, number>>;
-}> {
-  const all = await catalogueCards(locale);
+}
+
+async function cachedApplicationCards(
+  families: ProductFamily[],
+  types: string[],
+  locale: string,
+  limit: number,
+): Promise<ApplicationCards> {
+  "use cache: remote";
+  cacheTag(CATALOGUE_TAG, CARDS_TAG);
+  await catalogueCacheLife();
+  const all = await catalogueIndex(locale);
 
   const typeCounts: Record<string, number> = {};
   const familyCounts: Partial<Record<ProductFamily, number>> = {};
@@ -553,7 +632,8 @@ export async function applicationCards(
     familyCounts[family] = (familyCounts[family] ?? 0) + 1;
   }
 
-  const rank = (card: ShopCard) => Number(!card.featured) + buyTier(card) * 2;
+  const rank = (card: ShopIndexRow) =>
+    Number(!card.featured) + buyTier(card) * 2;
   const groups = [
     ...types.map((type) =>
       all.filter((card) => card.lightingTypeSlug === type),
@@ -563,20 +643,24 @@ export async function applicationCards(
     ),
   ].map((group) => [...group].sort((a, b) => rank(a) - rank(b)));
 
-  const cards: ShopCard[] = [];
+  const picked: ShopIndexRow[] = [];
   const seen = new Set<string>();
   for (
     let round = 0;
-    cards.length < limit && groups.some((group) => group.length > round);
+    picked.length < limit && groups.some((group) => group.length > round);
     round++
   ) {
     for (const group of groups) {
       const card = group[round];
-      if (card && !seen.has(card.id) && cards.length < limit) {
+      if (card && !seen.has(card.id) && picked.length < limit) {
         seen.add(card.id);
-        cards.push(card);
+        picked.push(card);
       }
     }
   }
-  return { cards, typeCounts, familyCounts };
+  return {
+    cards: await cardsFor(picked, locale),
+    typeCounts,
+    familyCounts,
+  };
 }

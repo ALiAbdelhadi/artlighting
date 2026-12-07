@@ -145,7 +145,8 @@
       "saveChanges": "Save changes",
       "sku": "SKU",
       "skuHint": "The SKU is set when the product is created and cannot be changed here.",
-      "chandelierGroup": "Chandelier details"
+      "chandelierGroup": "Chandelier details",
+      "invalid": "Some fields are not valid. Check the product name and the datasheet link (it must start with https:// or /)."
     },
     "visibility": {
       "title": "Visibility",
@@ -205,6 +206,7 @@
       "urlLabel": "Image URL",
       "urlPlaceholder": "or paste an existing image URL",
       "addUrl": "Add URL",
+      "invalidUrl": "Paste a Cloudinary image link (https://res.cloudinary.com/…), or a site path starting with /.",
       "added": "Image added",
       "primary": "Primary",
       "setPrimary": "Set primary",

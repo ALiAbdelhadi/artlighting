@@ -89,7 +89,7 @@ export default function Header({
             <Image
               width={80}
               height={80}
-              src={locale === "ar" ? "/logo-ar.png" : "/logo-en.png"}
+              src={locale === "ar" ? "/brand/logo-ar-192.png" : "/brand/logo-en-192.png"}
               className="size-11 sm:size-14"
               alt={t("logo")}
               priority

@@ -1,7 +1,14 @@
 "use client";
 
-import { searchProducts, type SearchHit } from "@/actions/search";
 import { MIN_SEARCH_LENGTH } from "@/actions/search-limits";
+import {
+  EMPTY_SEARCH,
+  loadCatalogueIndex,
+  peekCatalogueIndex,
+  searchCatalogue,
+  type SearchHit,
+  type SearchResult,
+} from "@/lib/search-index";
 import { familySlug } from "@repo/catalog/families";
 import type { ProductFamily } from "@repo/catalog/families";
 import { BRANDS } from "@/lib/company";
@@ -19,11 +26,10 @@ import DiscountPrice from "@/components/price/discount-price";
 import NormalPrice from "@/components/price/normal-price";
 
 type Product = SearchHit;
-type SearchResult = { hits: Product[]; total: number };
 
-const EMPTY: SearchResult = { hits: [], total: 0 };
+const EMPTY = EMPTY_SEARCH;
 
-/** Long enough to be worth asking the server about. */
+/** Long enough to be worth matching (shorter terms match most of the catalogue). */
 const searchable = (term: string) => term.trim().length >= MIN_SEARCH_LENGTH;
 
 interface SearchHeaderProps {
@@ -49,11 +55,8 @@ export function SearchHeader({
   const t = useTranslations("search");
   const locale = useLocale();
   const router = useRouter();
-  // Terms already answered this session: backspacing over a word, or
-  // typing it again, does not ask the server twice.
-  const cacheRef = useRef(new Map<string, SearchResult>());
-  // Only the latest request may write its answer: a slow reply for "ch"
-  // must not replace the one for "chandelier" that came back first.
+  // Only the latest term may write its answer: while the index is still
+  // loading, "ch" must not replace "chandelier" typed after it.
   const latestRef = useRef(0);
 
   useEffect(() => {
@@ -82,20 +85,21 @@ export function SearchHeader({
       return;
     }
 
-    const key = `${locale}:${term.toLocaleLowerCase(locale)}`;
-    const cached = cacheRef.current.get(key);
     setShowResults(true);
-    if (cached) {
-      setResult(cached);
+    // The catalogue is matched here, in memory, from the CDN-cached index
+    // (lib/search-index) — no server round trip per pause in typing.
+    const ready = peekCatalogueIndex(locale);
+    if (ready) {
+      setResult(searchCatalogue(ready, term, locale));
       setIsSearching(false);
       return;
     }
 
     setIsSearching(true);
-    searchProducts(term, locale)
-      .then((next) => {
-        cacheRef.current.set(key, next);
-        if (request === latestRef.current) setResult(next);
+    loadCatalogueIndex(locale)
+      .then((cards) => {
+        if (request === latestRef.current)
+          setResult(searchCatalogue(cards, term, locale));
       })
       .catch((error) => {
         console.error("Error searching products:", error);
@@ -114,6 +118,9 @@ export function SearchHeader({
   };
 
   const handleInputFocus = () => {
+    // Load the index as the field is entered, so it is usually in memory
+    // by the time the first term is typed.
+    loadCatalogueIndex(locale).catch(() => {});
     if (searchable(searchTerm)) {
       setShowResults(true);
     }

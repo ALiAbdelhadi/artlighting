@@ -53,6 +53,11 @@ interface ProductIPButtonsProps {
   /** Rate, not percent: 0.13 = 13%. */
   discount: string;
   onProductIpChange: (newProductIp: ProductIP, priceIncrease: string) => void;
+  /**
+   * True while a rating the customer picked is this component's to save, so
+   * the caller must not; false again when that save failed.
+   */
+  onPick: (picked: boolean) => void;
 }
 
 export default function ProductIPButtons({
@@ -63,6 +68,7 @@ export default function ProductIPButtons({
   discount,
   maxIP,
   onProductIpChange,
+  onPick,
 }: ProductIPButtonsProps) {
   const [selectedIp, setSelectedIp] = useState<ProductIP>(productIp);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -86,6 +92,8 @@ export default function ProductIPButtons({
   const handleIpChange = useCallback(
     async (newIp: ProductIP) => {
       if (newIp === selectedIp || isUpdating) return;
+      // Before the configuration is created, which wakes the caller's save.
+      onPick(true);
       setIsUpdating(true);
       try {
         // updateProductIP reports failure by returning it, not by throwing —
@@ -98,19 +106,21 @@ export default function ProductIPButtons({
         const result = await updateProductIP({ configId, newProductIp: newIp });
         if (!result.success) {
           console.error("Failed to change IP rating:", result.error);
+          onPick(false);
           toast.error(t("change-error"));
           return;
         }
         setSelectedIp(newIp);
         toast.success(t("change-success"));
       } catch (error) {
+        onPick(false);
         console.error("Failed to change IP rating:", error);
         toast.error(t("change-error"));
       } finally {
         setIsUpdating(false);
       }
     },
-    [selectedIp, isUpdating, ensureConfigId, t]
+    [selectedIp, isUpdating, ensureConfigId, onPick, t]
   );
 
 

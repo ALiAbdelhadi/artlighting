@@ -16,7 +16,10 @@ import { ProductService } from "@/lib/services/product.service";
  * lib/configuration.server.ts). Returns just the id: what the page shows
  * already reflects the defaults the new row starts from.
  */
-export async function ensureConfiguration(productCode: string, locale: string): Promise<{ id: string } | null> {
+export async function ensureConfiguration(
+  productCode: string,
+  locale: string,
+): Promise<{ id: string; productIp: string | null } | null> {
   if (typeof productCode !== "string" || productCode.length === 0 || productCode.length > 120) return null;
   const { userId } = await auth();
   // Each call can write a row; guests are keyed by IP, so the generous API limit.
@@ -55,7 +58,9 @@ export async function ensureConfiguration(productCode: string, locale: string): 
       });
     }
   }
-  return { id: configuration.id };
+  // The row's IP too, so the buy box knows what the server already holds
+  // and does not write the same rating straight back.
+  return { id: configuration.id, productIp: configuration.productIp ?? null };
 }
 
 /**
@@ -69,5 +74,5 @@ export async function productPersonal(productCode: string): Promise<ProductPerso
   // A public POST endpoint that reads the database for any product code.
   const { userId } = await auth();
   if (!(await limitAction("read", userId))) return null;
-  return productPersonalState(productCode);
+  return productPersonalState(productCode, userId);
 }

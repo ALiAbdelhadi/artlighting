@@ -105,13 +105,23 @@ export const createProductSchema = z.object({
 });
 export type CreateProductInput = z.infer<typeof createProductSchema>;
 
-export const updateProductGeneralSchema = z.object({
+/** A link the storefront renders: http(s), or a path on its own host. */
+const linkSchema = z
+  .string()
+  .trim()
+  .max(1000)
+  .refine((value) => (value.startsWith("/") ? !value.startsWith("//") : /^https?:\/\//i.test(value)));
+
+/**
+ * Exactly what the product editor's "save" sends, and nothing else: price
+ * has its own owner-only, audited path, and deletion its own actions.
+ * Strict, so a call carrying anything more is refused rather than trimmed.
+ */
+export const updateProductGeneralSchema = z.strictObject({
   productName: z.string().trim().min(1).max(200).optional(),
   brand: z.string().trim().min(1).max(80).optional(),
-  sectionType: z.enum(productFamilies).optional(),
-  spotlightType: z.string().trim().min(1).max(80).optional(),
-  categoryId: z.string().min(1).optional(),
-  lightingtypeId: z.string().min(1).optional(),
+  categoryId: z.string().min(1).max(64).optional(),
+  lightingtypeId: z.string().min(1).max(64).optional(),
   isActive: z.boolean().optional(),
   featured: z.boolean().optional(),
   trackInventory: z.boolean().optional(),
@@ -120,6 +130,10 @@ export const updateProductGeneralSchema = z.object({
   maxIP: z.number().int().min(0).max(100).nullable().optional(),
   hNumber: z.number().int().min(0).max(1000).nullable().optional(),
   chandelierLightingType: z.string().trim().max(80).nullable().optional(),
+  specSheetUrl: linkSchema.nullable().optional(),
+  productColor: z.enum(["warm", "cool", "white"]).optional(),
+  productIp: z.enum(["IP20", "IP44", "IP54", "IP65", "IP68"]).optional(),
+  productChandLamp: z.enum(["lamp9w", "lamp12w"]).optional(),
 });
 export type UpdateProductGeneralInput = z.infer<typeof updateProductGeneralSchema>;
 

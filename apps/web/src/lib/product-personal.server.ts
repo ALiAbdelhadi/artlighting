@@ -1,6 +1,5 @@
 import "server-only";
 
-import { auth } from "@/lib/auth-server";
 import { findConfiguration } from "@/lib/configuration.server";
 import { readGuestToken } from "@/lib/guest-token";
 import { viewerReviewState } from "@/lib/reviews.server";
@@ -23,8 +22,12 @@ export interface ProductPersonalState {
   review: Awaited<ReturnType<typeof viewerReviewState>>;
 }
 
-export async function productPersonalState(productCode: string): Promise<ProductPersonalState> {
-  const [{ userId }, guestToken] = await Promise.all([auth(), readGuestToken()]);
+/** `userId` is the caller's session read, passed in so it is read once. */
+export async function productPersonalState(
+  productCode: string,
+  userId: string | null
+): Promise<ProductPersonalState> {
+  const guestToken = await readGuestToken();
   const [configuration, review] = await Promise.all([
     findConfiguration(productCode, userId, guestToken),
     viewerReviewState(productCode, userId),

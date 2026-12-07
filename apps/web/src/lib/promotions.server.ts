@@ -1,9 +1,10 @@
 import "server-only";
 
 import { prisma } from "@repo/database";
+import { discountsForCart } from "@repo/catalog";
 import { productFamilies, type ProductFamily } from "@repo/catalog/families";
 import { serializeMoney, serializeRate } from "@repo/money";
-import { cacheTag } from "next/cache";
+import { cacheLife, cacheTag } from "next/cache";
 import { CATALOGUE_TAG, catalogueCacheLife } from "@/lib/cache.server";
 
 /**
@@ -45,9 +46,13 @@ export interface Promotion {
  * queries — one of them the whole product table — on each of them. It
  * expires the moment a promotion starts or ends (catalogueCacheLife), and
  * the admin drops it on any discount or product write.
+ *
+ * Remote, like catalogueCards: a plain "use cache" entry lives in one
+ * serverless instance, so each page generation on a fresh instance (every
+ * product page after a catalogue refresh) ran both queries again.
  */
 export async function activePromotions(): Promise<Promotion[]> {
-  "use cache";
+  "use cache: remote";
   cacheTag(CATALOGUE_TAG);
   const now = new Date();
   await catalogueCacheLife(now);
@@ -80,7 +85,8 @@ export async function activePromotions(): Promise<Promotion[]> {
   const byFamily = new Map<ProductFamily, Set<string>>();
   for (const family of productFamilies) byFamily.set(family, new Set());
   const catalogue = await prisma.product.findMany({
-    where: { isActive: true },
+    // The shop's own catalogue: a soft-deleted product is in no family.
+    where: { isActive: true, deletedAt: null },
     select: { id: true, sectionType: true },
   });
   for (const product of catalogue) byFamily.get(product.sectionType)?.add(product.id);
@@ -138,6 +144,26 @@ export async function activePromotions(): Promise<Promotion[]> {
         code: row.code,
       };
     });
+}
+
+/**
+ * Every active automatic discount, whatever its dates, for the cart drawer
+ * (priceDrafts with `display`). Each cart read used to load these again
+ * with their product, category and family links.
+ *
+ * Dropped by the tag every admin discount write sends. The dates are not
+ * applied here: the reader keeps only the rules live at the moment it
+ * prices (discountsForCartDisplay), so a start or an end takes effect on
+ * time however old this entry is. Never read when an order is placed.
+ */
+export async function automaticDiscountSnapshot() {
+  "use cache: remote";
+  cacheTag(CATALOGUE_TAG);
+  // Short on purpose: these rules price a cart on screen while the order is
+  // priced from the database, so a lost admin revalidation must not leave
+  // the two apart for long. At most five minutes old.
+  cacheLife({ stale: 30, revalidate: 60, expire: 300 });
+  return discountsForCart(null, prisma, { at: null });
 }
 
 /**

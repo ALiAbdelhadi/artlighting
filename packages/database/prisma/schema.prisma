@@ -83,7 +83,6 @@ model InventoryItem {
   // stored: a stored copy is one more number that can disagree with the
   // two it is derived from.
   @@unique([variantId, locationId])
-  @@index([variantId])
   @@index([locationId])
   @@map("inventory_items")
 }
@@ -135,7 +134,6 @@ model StockMovement {
   item  InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
   order Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
 
-  @@index([itemId])
   @@index([itemId, createdAt(sort: Desc)])
   @@index([orderId])
   @@index([kind])
@@ -182,7 +180,6 @@ model Configuration {
   // chose it. lampPriceIncrease keeps what it cost.
   bulb       Bulb?       @relation(fields: [bulbId], references: [id], onDelete: SetNull)
 
-  @@index([productId])
   @@index([bulbId])
   @@index([productId, updatedAt(sort: Desc)], name: "idx_configuration_product_updated")
   @@index([userId])
@@ -369,10 +366,7 @@ model Order {
   // SetNull, said out loud: retiring a bulb must not delete an invoice.
   bulb                Bulb?                @relation(fields: [bulbId], references: [id], onDelete: SetNull)
 
-  @@index([userId])
   @@index([productId])
-  @@index([status])
-  @@index([isCompleted])
   @@index([userId, createdAt(sort: Desc)], name: "idx_order_user_created")
   @@index([status, createdAt(sort: Desc)], name: "idx_order_status_created")
   @@index([isCompleted, createdAt(sort: Desc)], name: "idx_order_completed_created")
@@ -425,7 +419,6 @@ model CartItem {
   product Product @relation(fields: [productId], references: [id])
 
   @@unique([cartId, productId])
-  @@index([cartId])
   @@index([productId])
   @@map("cart_items")
 }
@@ -508,10 +501,8 @@ model Product {
   quotationLines    QuotationLine[]
   reviews           Review[]
 
-  @@index([productId])
   @@index([categoryId])
   @@index([lightingtypeId])
-  @@index([brand])
   @@index([sectionType])
   @@index([spotlightType])
   @@index([isActive])
@@ -552,7 +543,6 @@ model ProductVariant {
   inventory      InventoryItem[]
   quotationLines QuotationLine[]
 
-  @@index([productId])
   @@index([productId, position])
   @@map("product_variants")
 }
@@ -585,7 +575,6 @@ model ProductImage {
 
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
-  @@index([productId])
   @@index([productId, order])
   @@map("product_images")
 }
@@ -603,7 +592,6 @@ model ProductTranslation {
 
   @@unique([productId, language])
   @@index([language])
-  @@index([productId, language], name: "idx_product_translation_product_language")
   @@map("product_translations")
 }
 
@@ -642,8 +630,6 @@ model ProductSpecification {
 
   @@unique([productId, language])
   @@index([language])
-  @@index([productId])
-  @@index([productId, language], name: "idx_product_spec_product_language")
   @@map("product_specifications")
 }
 
@@ -708,7 +694,6 @@ model Category {
   discounts         DiscountCategory[]
 
   @@index([isActive])
-  @@index([slug])
   @@index([parentId])
   @@map("categories")
 }
@@ -727,7 +712,6 @@ model CategoryTranslation {
   @@unique([categoryId, language])
   @@unique([language, slug])
   @@index([language])
-  @@index([categoryId, language], name: "idx_category_translation_category_language")
   @@map("category_translations")
 }
 
@@ -745,7 +729,6 @@ model ProductCategory {
   category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
 
   @@unique([productId, categoryId])
-  @@index([productId])
   @@index([categoryId])
   @@map("product_categories")
 }
@@ -804,7 +787,6 @@ model Discount {
 
   @@index([scope])
   @@index([mode])
-  @@index([code])
   @@index([isActive, startsAt, endsAt])
   @@map("discounts")
 }
@@ -1156,7 +1138,6 @@ model SpecGroup {
   items        SpecItem[]
   translations SpecGroupTranslation[]
 
-  @@index([productId])
   @@index([productId, position])
   @@map("spec_groups")
 }
@@ -1201,7 +1182,6 @@ model SpecItem {
   measurements SpecMeasurement[]
   translations SpecItemTranslation[]
 
-  @@index([groupId])
   @@index([groupId, position])
   @@index([optionId])
   @@index([key])
@@ -1225,7 +1205,6 @@ model SpecMeasurement {
 
   item SpecItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
-  @@index([itemId])
   @@index([itemId, position])
   @@map("spec_measurements")
 }

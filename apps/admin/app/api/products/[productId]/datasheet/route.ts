@@ -7,6 +7,11 @@ import { datasheetDraftSchema } from "@/lib/datasheet/draft-schema";
 import { getDatasheetProductData } from "@/lib/datasheet/get-datasheet-data";
 import { convertPptxToPdf, PPTX_CONTENT_TYPE } from "@/lib/documents/pdf";
 
+// Building the PPTX plus the PDF conversion (the worker fetch is cut off at
+// 120 s) must fit inside this function's limit. 300 s is Vercel's default
+// under fluid compute, stated here so it does not depend on the project setting.
+export const maxDuration = 300;
+
 async function authorize(t: Awaited<ReturnType<typeof getTranslations<"Datasheet">>>) {
   try {
     await requirePermission("datasheet:generate");

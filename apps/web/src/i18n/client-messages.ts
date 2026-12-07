@@ -21,8 +21,6 @@ export const CLIENT_NAMESPACES = [
   "auth-section",
   "cart",
   "colorTemperature",
-  "complete",
-  "confirm",
   "error",
   "family",
   "footer",
@@ -31,7 +29,6 @@ export const CLIENT_NAMESPACES = [
   "nav",
   "order",
   "pdp",
-  "preview",
   "product-card",
   "product-description",
   "product-dialog",
@@ -44,14 +41,42 @@ export const CLIENT_NAMESPACES = [
   "reviews",
   "search",
   "shop",
-  "steps",
-  "thankYou",
   "toast",
   // Read by the shared @repo/ui components (the dialog close label), which
   // scripts/check-client-namespaces.mjs does not follow into.
   "ui",
 ] as const;
 
+/**
+ * Namespaces only the checkout steps use: the configure routes (preview,
+ * complete, confirm and the steps bar over them) and the thank-you page.
+ * Those routes wrap their content in a nested NextIntlClientProvider with
+ * pickCheckoutMessages, so every other page does not carry them.
+ *
+ * A nested provider replaces its parent's messages rather than adding to
+ * them, which is why pickCheckoutMessages sends CLIENT_NAMESPACES too.
+ * Before using one of these in a component that can render anywhere else
+ * (the header, the cart drawer, a shared component), move it up to
+ * CLIENT_NAMESPACES: scripts/check-client-namespaces.mjs reads every quoted
+ * line of this file, so it counts these as sent and cannot catch that case.
+ */
+export const CHECKOUT_NAMESPACES = [
+  "complete",
+  "confirm",
+  "preview",
+  "steps",
+  "thankYou",
+] as const;
+
+function pick(messages: AbstractIntlMessages, names: readonly string[]): AbstractIntlMessages {
+  return Object.fromEntries(names.filter((name) => name in messages).map((name) => [name, messages[name]]));
+}
+
 export function pickClientMessages(messages: AbstractIntlMessages): AbstractIntlMessages {
-  return Object.fromEntries(CLIENT_NAMESPACES.filter((name) => name in messages).map((name) => [name, messages[name]]));
+  return pick(messages, CLIENT_NAMESPACES);
+}
+
+/** For the nested provider of the checkout routes: CLIENT_NAMESPACES and CHECKOUT_NAMESPACES. */
+export function pickCheckoutMessages(messages: AbstractIntlMessages): AbstractIntlMessages {
+  return pick(messages, [...CLIENT_NAMESPACES, ...CHECKOUT_NAMESPACES]);
 }

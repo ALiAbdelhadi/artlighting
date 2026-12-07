@@ -37,8 +37,15 @@ app.post(
       return;
     }
 
+    // Conversions queue behind one another (see convert.ts). If the admin
+    // gives up while this one waits, drop it from the queue.
+    const aborted = new AbortController();
+    res.on("close", () => {
+      if (!res.writableFinished) aborted.abort();
+    });
+
     try {
-      const pdf = await runConversion(req.body);
+      const pdf = await runConversion(req.body, aborted.signal);
       res.setHeader("Content-Type", "application/pdf");
       res.status(200).send(pdf);
     } catch (err) {
@@ -72,8 +79,9 @@ app.post("/jobs", checkSecret, express.json({ limit: "1mb" }), (req, res) => {
     return;
   }
 
+  // Duplicates would build the same sheet twice and inflate the job total.
   const params: BulkJobParams = {
-    productIds: body.productIds,
+    productIds: [...new Set(body.productIds)],
     language: body.language,
     format: body.format,
     outputShape: body.outputShape,
@@ -123,6 +131,8 @@ app.get("/jobs/:id/download", checkSecret, (req, res) => {
   res.on("finish", () => {
     void deleteJob(job.id);
   });
+  // Client aborted mid-download: release the file handle instead of leaking it.
+  res.on("close", () => stream.destroy());
   stream.pipe(res);
 });
 

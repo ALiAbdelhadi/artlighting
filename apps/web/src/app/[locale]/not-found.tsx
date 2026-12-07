@@ -32,7 +32,7 @@ export default function NotFound() {
   return (
     <main id="main" className="mx-auto flex min-h-dvh w-full max-w-screen-2xl flex-col px-4 py-10 sm:px-6 lg:px-10">
       <Link href="/" className="w-fit" aria-label={tNav("home")}>
-        <Image src={locale === "ar" ? "/logo-ar.png" : "/logo-en.png"} alt="" width={56} height={56} className="size-14" />
+        <Image src={locale === "ar" ? "/brand/logo-ar-192.png" : "/brand/logo-en-192.png"} alt="" width={56} height={56} className="size-14" />
       </Link>
       <div className="my-auto max-w-2xl py-20">
         <p className="eyebrow">404</p>

@@ -4,9 +4,8 @@ import { prisma } from "@repo/database";
 import { requirePermission } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { revalidatePath } from "next/cache";
-import { revalidateStorefront } from "@/lib/storefront";
+import { revalidateStorefront, revalidateStorefrontProduct } from "@/lib/storefront";
 import { getTranslations } from "next-intl/server";
-import type { ProductColorTemp, ProductIP, ProductChandLamp } from "@repo/database";
 import { cloudinary } from "@/lib/cloudinary";
 import {
   ALLOWED_IMAGE_TYPES,
@@ -19,6 +18,13 @@ import * as catalog from "@repo/catalog";
 import { serializeMoney } from "@repo/money";
 import { z } from "zod";
 
+/**
+ * Id arrays from the browser. The caps sit well above what the UI sends (a
+ * bulk selection is one table page, at most 100 rows; a product's image
+ * list is a handful) and only stop a crafted call from fanning out unbounded.
+ */
+const idListSchema = (max: number) => z.array(z.string().min(1).max(64)).max(max);
+
 // ─── Product CRUD ──────────────────────────────────────────────
 
 export async function createProduct(data: catalog.CreateProductInput) {
@@ -27,35 +33,36 @@ export async function createProduct(data: catalog.CreateProductInput) {
     const product = await catalog.createProduct(data);
     revalidateStorefront();
     revalidatePath("/dashboard/products");
-    return product;
+    // Identifiers only: the row carries Decimal money, which cannot cross to the client.
+    return { id: product.id, productId: product.productId };
   });
 }
 
-export async function updateProductGeneral(
-  productId: string,
-  data: {
-    productName?: string;
-    brand?: string;
-    isActive?: boolean;
-    featured?: boolean;
-    trackInventory?: boolean;
-    madeToOrder?: boolean;
-    categoryId?: string;
-    lightingtypeId?: string;
-    maxIP?: number | null;
-    hNumber?: number | null;
-    chandelierLightingType?: string | null;
-    specSheetUrl?: string | null;
-    productColor?: ProductColorTemp;
-    productIp?: ProductIP;
-    productChandLamp?: ProductChandLamp;
-  }
-) {
+export async function updateProductGeneral(productId: string, input: catalog.UpdateProductGeneralInput) {
   return run(async () => {
     await requirePermission("product:write");
+    // An allow-list: this is a public POST endpoint, and the raw object
+    // reached Prisma — `price` (owner-only, audited), `deletedAt` or a
+    // nested write went through with product:write alone.
+    const parsed = catalog.updateProductGeneralSchema.safeParse(input);
+    if (!parsed.success) {
+      const t = await getTranslations("ProductEditor.general");
+      throw new ActionError(t("invalid"));
+    }
+    const data = parsed.data;
 
+    const before = await prisma.product.findUniqueOrThrow({
+      where: { id: productId },
+      select: { isActive: true, brand: true },
+    });
     const product = await prisma.product.update({ where: { id: productId }, data, select: { id: true } });
-    revalidateStorefront();
+    // Going on or off sale, or moving brand (a new URL), reaches the
+    // sitemap and the promo bar, which only the whole catalogue covers.
+    const listingChanged =
+      (data.isActive !== undefined && data.isActive !== before.isActive) ||
+      (data.brand !== undefined && data.brand !== before.brand);
+    if (listingChanged) revalidateStorefront();
+    else await revalidateStorefrontProduct({ id: productId });
     revalidatePath("/dashboard/products");
     revalidatePath(`/dashboard/products/${productId}`);
     // The id only: the row carries Decimal money, which cannot cross to the client.
@@ -68,13 +75,21 @@ export async function updateProductGeneral(
 // here. It used to point at the SKU string, which made a SKU unrenameable;
 // the second `productSku` argument this function took is gone with it.
 
+/** Allow-listed for the same reason as the general fields: no nested writes through the relation. */
+const translationSchema = z.object({
+  name: z.string().max(300),
+  description: z.string().max(20_000).nullable().optional(),
+});
+
 export async function upsertProductTranslation(
   productId: string,
-  language: "en" | "ar",
-  data: { name: string; description?: string | null }
+  rawLanguage: "en" | "ar",
+  input: z.infer<typeof translationSchema>
 ) {
   return run(async () => {
     await requirePermission("product:write");
+    const language = z.enum(["en", "ar"]).parse(rawLanguage);
+    const data = translationSchema.parse(input);
 
     const translation = await prisma.productTranslation.upsert({
       where: { productId_language: { productId, language } },
@@ -82,7 +97,7 @@ export async function upsertProductTranslation(
       create: { productId, language, ...data },
     });
 
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ id: productId });
     revalidatePath(`/dashboard/products/${productId}`);
     return translation;
   });
@@ -142,7 +157,7 @@ export async function saveProductSpecs(productId: string, input: ProductSpecChan
       throw new ActionError(t("saveFailed"));
     }
 
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ id: productId }, { cards: false });
     revalidatePath(`/dashboard/products/${productId}`);
     revalidatePath(`/dashboard/products/${productId}/datasheet`);
     return { arabicToReview: [...new Set(written.warnings.map((w) => w.label))] };
@@ -155,9 +170,10 @@ export async function updateProductPrice(productId: string, newPrice: string) {
     const admin = await requirePermission("price:write");
     const price = catalog.moneySchema.parse(newPrice);
     const updated = await catalog.setProductPrice(productId, price, admin.id);
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ id: productId });
     revalidatePath(`/dashboard/products/${productId}`);
-    return updated;
+    // The id only: the row carries Decimal money, which cannot cross to the client.
+    return { id: updated.id };
   });
 }
 
@@ -167,6 +183,8 @@ export async function softDeleteProduct(productId: string) {
     const product = await prisma.product.update({
       where: { id: productId },
       data: { deletedAt: new Date(), isActive: false },
+      // The id only: the row carries Decimal money, which cannot cross to the client.
+      select: { id: true },
     });
     revalidateStorefront();
     revalidatePath("/dashboard/products");
@@ -182,6 +200,8 @@ export async function restoreProduct(productId: string) {
     const product = await prisma.product.update({
       where: { id: productId },
       data: { deletedAt: null },
+      // The id only: the row carries Decimal money, which cannot cross to the client.
+      select: { id: true },
     });
     revalidateStorefront();
     revalidatePath("/dashboard/products");
@@ -290,14 +310,41 @@ export async function duplicateProduct(productId: string) {
 // ProductImage table — uploaded ones also carry Cloudinary's public_id in
 // `providerId` so they can be cleanly deleted later.
 
-export async function addProductImage(productId: string, url: string, altText?: string) {
+/**
+ * A pasted image URL is shown by the storefront and fetched server-side for
+ * datasheets and quotations. Both take only Cloudinary and the storefront's
+ * own files, so it must be one of those: another host saved here, then was
+ * broken on the site and missing from the documents.
+ */
+const imageUrlSchema = z
+  .string()
+  .trim()
+  .max(1000)
+  .refine((value) => {
+    if (value.startsWith("/")) return !value.startsWith("//");
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" && url.host === "res.cloudinary.com";
+    } catch {
+      return false;
+    }
+  });
+
+export async function addProductImage(productId: string, rawUrl: string, rawAltText?: string) {
   return run(async () => {
     await requirePermission("product:write");
+    const parsedUrl = imageUrlSchema.safeParse(rawUrl);
+    if (!parsedUrl.success) {
+      const t = await getTranslations("ProductEditor.images");
+      throw new ActionError(t("invalidUrl"));
+    }
+    const url = parsedUrl.data;
+    const altText = z.string().max(500).optional().parse(rawAltText);
     const count = await prisma.productImage.count({ where: { productId } });
     const image = await prisma.productImage.create({
       data: { productId, url, altText, order: count, isPrimary: count === 0 },
     });
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ id: productId });
     revalidatePath(`/dashboard/products/${productId}`);
     return image;
   });
@@ -349,7 +396,7 @@ export async function registerUploadedImage(
       },
     });
 
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ id: productId });
     revalidatePath(`/dashboard/products/${productId}`);
     return image;
   });
@@ -399,7 +446,7 @@ export async function uploadProductImage(productId: string, sku: string, formDat
       },
     });
 
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ id: productId });
     revalidatePath(`/dashboard/products/${productId}`);
     return image;
   });
@@ -428,7 +475,7 @@ export async function removeProductImage(imageId: string, productId: string) {
     }
 
     await prisma.productImage.delete({ where: { id: imageId } });
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ id: productId });
     revalidatePath(`/dashboard/products/${productId}`);
   });
 }
@@ -442,20 +489,22 @@ export async function setPrimaryImage(imageId: string, productId: string) {
       // of becoming primary while this product is left with none.
       prisma.productImage.updateMany({ where: { id: imageId, productId }, data: { isPrimary: true } }),
     ]);
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ id: productId });
     revalidatePath(`/dashboard/products/${productId}`);
   });
 }
 
-export async function reorderProductImages(productId: string, orderedImageIds: string[]) {
+export async function reorderProductImages(productId: string, rawImageIds: string[]) {
   return run(async () => {
     await requirePermission("product:write");
+    // One update per id: bounded so a crafted call cannot queue thousands.
+    const orderedImageIds = idListSchema(500).parse(rawImageIds);
     await prisma.$transaction(
       orderedImageIds.map((id, index) =>
         prisma.productImage.updateMany({ where: { id, productId }, data: { order: index } })
       )
     );
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ id: productId });
     revalidatePath(`/dashboard/products/${productId}`);
   });
 }
@@ -490,7 +539,7 @@ export async function setProductImageRole(
       });
       if (count === 0) throw new ActionError(t("notFound"));
     });
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ id: productId });
     revalidatePath(`/dashboard/products/${productId}`);
   });
 }
@@ -514,7 +563,7 @@ export async function updateVariant(
     // drift depending on which action touched stock.
     const variant = await catalog.updateVariant(variantId, data, admin.id);
 
-    revalidateStorefront();
+    await revalidateStorefrontProduct({ variants: { some: { id: variantId } } });
     revalidatePath(`/dashboard/products/${productId}`);
     return variant;
   });
@@ -524,7 +573,7 @@ export async function updateVariant(
 export async function previewBulkPrice(productIds: string[], operation: catalog.BulkPriceOperation) {
   return run(async () => {
     await requirePermission("price:write");
-    return catalog.previewBulkPrice(productIds, operation);
+    return catalog.previewBulkPrice(idListSchema(1000).parse(productIds), operation);
   });
 }
 
@@ -536,7 +585,7 @@ export async function previewBulkPrice(productIds: string[], operation: catalog.
 export async function applyBulkPrice(productIds: string[], operation: catalog.BulkPriceOperation) {
   return run(async () => {
     const admin = await requirePermission("price:write");
-    const result = await catalog.applyBulkPrice(productIds, operation, admin.id);
+    const result = await catalog.applyBulkPrice(idListSchema(1000).parse(productIds), operation, admin.id);
     revalidateStorefront();
     revalidatePath("/dashboard/products");
     return result;
@@ -553,8 +602,8 @@ export async function setProductsTrackInventory(ids: string[], track: boolean) {
   return run(async () => {
     await requirePermission("product:write");
     const { count } = await prisma.product.updateMany({
-      where: { id: { in: ids } },
-      data: { trackInventory: track },
+      where: { id: { in: idListSchema(1000).parse(ids) } },
+      data: { trackInventory: z.boolean().parse(track) },
     });
     revalidateStorefront();
     revalidatePath("/dashboard/products");

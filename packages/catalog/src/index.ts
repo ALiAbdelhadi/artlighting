@@ -15,3 +15,4 @@ export type { Db } from "./client";
 export * from "./spec-write";
 export * from "./spec-text";
 export * from "./spec-layout";
+export * from "./storefront-tags";

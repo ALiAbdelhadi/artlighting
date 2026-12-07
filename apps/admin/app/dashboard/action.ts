@@ -2,10 +2,16 @@
 
 import { requirePermission } from "@/lib/auth";
 import { ActionError, run } from "@/lib/actions/result";
-import { InsufficientStockError, syncOrderStock } from "@repo/catalog";
+import { InsufficientStockError, orderStockLevels, stockMoveTags, syncOrderStock } from "@repo/catalog";
 import { OrderStatus, prisma } from "@repo/database";
 import { getTranslations } from "next-intl/server";
 import { revalidateStorefront } from "@/lib/storefront";
+import { z } from "zod";
+
+// The status arrives from the browser; the TS type on the argument is not a
+// runtime check. Only which value is allowed is checked here: which status
+// may follow which is the business's call and is not enforced.
+const statusSchema = z.enum(OrderStatus);
 
 /**
  * Changes an order's status, and moves its stock with it.
@@ -30,23 +36,26 @@ export const changeOrderStatus = async ({
   run(async () => {
     // Server actions are public POST endpoints: authorize on every call.
     const admin = await requirePermission("order:write");
+    const status = statusSchema.parse(newStatus);
 
     try {
-      await prisma.$transaction(
+      const tags = await prisma.$transaction(
         async (tx) => {
           const order = await tx.order.update({
             where: { id },
-            data: { status: newStatus },
+            data: { status },
             select: { isCompleted: true },
           });
-          if (order.isCompleted) {
-            await syncOrderStock(id, newStatus, admin.id, tx);
-          }
+          if (!order.isCompleted) return [];
+          const before = await orderStockLevels(id, tx);
+          await syncOrderStock(id, status, admin.id, tx);
+          return stockMoveTags(before, await orderStockLevels(id, tx));
         },
         { timeout: 20_000 },
       );
-      // Shipping or cancelling moves stock the storefront's cards show.
-      revalidateStorefront();
+      // Only what changed what is sellable: shipping reserved units does
+      // not, so most status changes refresh nothing.
+      revalidateStorefront(tags);
     } catch (error) {
       if (error instanceof InsufficientStockError) {
         const t = await getTranslations("Orders");

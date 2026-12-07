@@ -292,9 +292,8 @@ export async function draftToDatasheetData(
 }
 
 
-/** Server-side resolver: only this product's image ids, fetched as bytes. */
-export async function productImageResolver(productId: string) {
-  const images = await prisma.productImage.findMany({ where: { productId }, select: { id: true, url: true } });
+/** Resolver over images already in hand, so a caller that loaded the draft needn't query them again. */
+function imageResolverFrom(images: { id: string; url: string }[]) {
   const byId = new Map(images.map((i) => [i.id, i.url]));
   return (id: string) => {
     const url = byId.get(id);
@@ -302,9 +301,15 @@ export async function productImageResolver(productId: string) {
   };
 }
 
+/** Server-side resolver: only this product's image ids, fetched as bytes. */
+export async function productImageResolver(productId: string) {
+  const images = await prisma.productImage.findMany({ where: { productId }, select: { id: true, url: true } });
+  return imageResolverFrom(images);
+}
+
 /** The unedited sheet for a product — what the quick download buttons produce. */
 export async function getDatasheetProductData(productId: string): Promise<DatasheetProductData | null> {
   const loaded = await getDatasheetDraft(productId);
   if (!loaded) return null;
-  return draftToDatasheetData(loaded.draft, await productImageResolver(productId));
+  return draftToDatasheetData(loaded.draft, imageResolverFrom(loaded.imageOptions));
 }

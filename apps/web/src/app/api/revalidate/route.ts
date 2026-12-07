@@ -1,4 +1,5 @@
-import { isRevalidatableTag } from "@/lib/cache.server";
+import { expandTag, isRevalidatableTag } from "@/lib/cache.server";
+import { MAX_REVALIDATE_TAGS } from "@repo/catalog";
 import { revalidateTag } from "next/cache";
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
@@ -11,9 +12,9 @@ import { z } from "zod";
  * app's cache, so it calls here (apps/admin/lib/storefront.ts) with the
  * shared STOREFRONT_REVALIDATE_SECRET. Without the secret configured the
  * route refuses everything, and the cache still refreshes on its own
- * within the catalogue cache lifetime (CATALOGUE_REVALIDATE, one hour).
+ * within the catalogue cache lifetime (CATALOGUE_REVALIDATE, one day).
  */
-const Body = z.object({ tags: z.array(z.string().max(256)).min(1).max(20) });
+const Body = z.object({ tags: z.array(z.string().max(256)).min(1).max(MAX_REVALIDATE_TAGS) });
 
 function authorized(request: NextRequest): boolean {
   const secret = process.env.STOREFRONT_REVALIDATE_SECRET;
@@ -36,6 +37,6 @@ export async function POST(request: NextRequest) {
 
   // Expired outright, not served stale while refreshing: after an admin
   // edits a price, the very next visitor should see the new one.
-  for (const tag of parsed.data.tags) revalidateTag(tag, { expire: 0 });
+  for (const tag of parsed.data.tags.flatMap(expandTag)) revalidateTag(tag, { expire: 0 });
   return NextResponse.json({ revalidated: parsed.data.tags });
 }

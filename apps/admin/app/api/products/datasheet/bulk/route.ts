@@ -17,7 +17,10 @@ export async function POST(req: Request) {
     await requirePermission("datasheet:generate");
   } catch (err) {
     if (err instanceof AdminAuthError) {
-      return NextResponse.json({ error: t("errors.unauthorized") }, { status: 401 });
+      return NextResponse.json(
+        { error: t("errors.unauthorized") },
+        { status: err.reason === "unauthenticated" ? 401 : 403 },
+      );
     }
     throw err;
   }

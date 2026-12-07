@@ -2,7 +2,7 @@
 
 import { auth } from "@/lib/auth-server";
 import { limitAction } from "@/middleware/ratelimit";
-import { CARDS_TAG, productTag, reviewsTag } from "@/lib/cache.server";
+import { cardsTag, productTag, reviewsTag } from "@/lib/cache.server";
 import { revalidateTag, updateTag } from "next/cache";
 import {
   productReviewsSection,
@@ -19,16 +19,16 @@ export async function submitReview(productId: string, input: ReviewInput): Promi
   if (!userId) return { ok: false, error: "not_signed_in" };
   if (!(await limitAction("review", userId))) return { ok: false, error: "rate_limited" };
   const result = await submitReviewToDb(userId, productId, input);
-  if (result.ok) {
-    // The list this customer is about to reload, and the rating on this
-    // product's page.
-    updateTag(reviewsTag(productId));
-    updateTag(productTag(productId));
-    // The stars on the cards: marked stale and rebuilt in the background on
-    // the next visit. Only the cards, not every product page or the sitemap.
-    revalidateTag(CARDS_TAG, "max");
-  }
-  return result;
+  if (!result.ok) return result;
+  // The list this customer is about to reload, and the rating on this
+  // product's page.
+  updateTag(reviewsTag(productId));
+  updateTag(productTag(productId));
+  // The stars on the cards: marked stale and rebuilt in the background on
+  // the next visit. Only this family's cards and the lists that include
+  // them, not the other families' product pages or the sitemap.
+  revalidateTag(cardsTag(result.family), "max");
+  return { ok: true };
 }
 
 /**

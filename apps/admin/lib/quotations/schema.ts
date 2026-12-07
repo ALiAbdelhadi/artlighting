@@ -29,13 +29,23 @@ const optionalText = (max: number) =>
     .nullish()
     .transform((v) => (v ? v : null));
 
+/**
+ * A line's picture is fetched server-side when the PDF is built: an http(s)
+ * URL or a storefront path, never another scheme or a `//host` shortcut.
+ * Which hosts are fetched is decided there (@repo/datasheet-data).
+ */
+const imageRef = optionalText(1000).refine(
+  (v) => v === null || /^https?:\/\//i.test(v) || !(v.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(v)),
+  "invalidImage",
+);
+
 export const quotationLineSchema = z.object({
   productId: z.string().min(1).nullish().transform((v) => v ?? null),
   variantId: z.string().min(1).nullish().transform((v) => v ?? null),
   sku: z.string().trim().max(80).default(""),
   name: z.string().trim().min(1, "lineNameRequired").max(200),
   description: optionalText(1000),
-  imageUrl: optionalText(1000),
+  imageUrl: imageRef,
   quantity: z.number().int("quantityWhole").min(1, "quantityMin").max(1_000_000),
   unitPrice: moneyString,
   discountRate: rateString.default("0"),

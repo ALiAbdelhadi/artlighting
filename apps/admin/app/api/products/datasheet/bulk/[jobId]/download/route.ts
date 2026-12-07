@@ -8,7 +8,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ jobId: 
     await requirePermission("datasheet:generate");
   } catch (err) {
     if (err instanceof AdminAuthError) {
-      return NextResponse.json({ error: t("errors.unauthorized") }, { status: 401 });
+      return NextResponse.json(
+        { error: t("errors.unauthorized") },
+        { status: err.reason === "unauthenticated" ? 401 : 403 },
+      );
     }
     throw err;
   }
@@ -36,8 +39,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ jobId: 
     return NextResponse.json(body, { status: workerRes.status });
   }
 
-  const zipBuffer = new Uint8Array(await workerRes.arrayBuffer());
-  return new Response(zipBuffer, {
+  // Streamed through rather than buffered: a whole-catalogue ZIP would
+  // otherwise sit in this function's memory before the first byte is sent.
+  return new Response(workerRes.body, {
     headers: {
       "Content-Type": "application/zip",
       "Content-Disposition": `attachment; filename="datasheets-${jobId.replace(/[^\w.-]/g, "_")}.zip"`,

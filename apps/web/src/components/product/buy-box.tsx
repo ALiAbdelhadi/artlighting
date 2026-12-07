@@ -182,12 +182,19 @@ export default function BuyBox({
   // Set on the customer's first choice: a saved configuration that arrives
   // after it must not undo what they just picked.
   const touchedRef = useRef(false)
+  // What the server currently holds for the IP, so neither effect below
+  // writes a value it already has.
+  const appliedIpRef = useRef<string | undefined>(undefined)
   const ensureConfigId = useCallback((): Promise<string | null> => {
     touchedRef.current = true
     if (configIdRef.current) return Promise.resolve(configIdRef.current)
     pendingConfigRef.current ??= ensureConfiguration(productId, locale)
       .then((created) => {
         if (!created) return null
+        // What the new (or found) row holds, unless a saved configuration
+        // already said: without it the IP effect below saved the rating the
+        // row was just created with, one extra write per new configuration.
+        appliedIpRef.current ??= created.productIp ?? undefined
         configIdRef.current = created.id
         setConfigId(created.id)
         return created.id
@@ -220,9 +227,6 @@ export default function BuyBox({
   const [lampPriceIncrease, setLampPriceIncrease] = useState<string>("0")
 
   const { isSignedIn } = useAuth()
-  // What the server currently holds for the IP, so neither effect below
-  // writes a value it already has.
-  const appliedIpRef = useRef<string | undefined>(undefined)
   // Bumped when a saved configuration is adopted, to remount the option
   // groups: each keeps its own selection, initialised from its props.
   const [savedVersion, setSavedVersion] = useState(0)
@@ -314,6 +318,14 @@ export default function BuyBox({
     [],
   )
 
+  // A rating the customer picks is saved by IpOptions. The save below is
+  // only for bringing a row that holds another rating in line with the screen
+  // before they have picked one; running it after a pick saved every click twice.
+  const ipPickedRef = useRef(false)
+  const handleIpPick = useCallback((picked: boolean) => {
+    ipPickedRef.current = picked
+  }, [])
+
   const updateProductIPConfig = useCallback(
     async (newProductIp: PrismaProductIP, newPriceIncrease: string) => {
       if (!configId || isUpdatingRef.current) return
@@ -351,14 +363,24 @@ export default function BuyBox({
   )
 
   useEffect(() => {
-    if (!debouncedProductIp || !configId) return
+    if (!debouncedProductIp || !configId || ipPickedRef.current) return
+    // Wait for the debounced value to catch up: adopting a saved
+    // configuration changes the selection at once, and the value from before
+    // it was written back over the saved rating.
+    if (debouncedProductIp !== selectedProductIp) return
     // Nothing to save on mount: the configuration already holds this value.
     // That write used to go out on every page view and race the customer's
     // first click — and, landing second, put IP20 back over the IP65 they
     // had just picked and been charged for on screen.
     if (appliedIpRef.current === debouncedProductIp) return
     updateProductIPConfig(debouncedProductIp, priceIncrease)
-  }, [debouncedProductIp, priceIncrease, configId, updateProductIPConfig])
+  }, [
+    debouncedProductIp,
+    selectedProductIp,
+    priceIncrease,
+    configId,
+    updateProductIPConfig,
+  ])
 
   // Adopt what the server stored — when the server stores something, and
   // only then. Listing the selection as a dependency too made this fire on
@@ -604,6 +626,7 @@ export default function BuyBox({
             baseIp={(baseIp ?? "IP20") as ProductIP}
             productIp={selectedProductIp}
             onProductIpChange={handleProductIPChange}
+            onPick={handleIpPick}
             basePrice={price}
             discount={discount}
             maxIP={maxIP ?? 20}

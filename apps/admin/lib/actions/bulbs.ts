@@ -4,7 +4,7 @@ import * as catalog from "@repo/catalog";
 import { requirePermission } from "@/lib/auth";
 import { getTranslations } from "next-intl/server";
 import { revalidatePath } from "next/cache";
-import { revalidateStorefront } from "@/lib/storefront";
+import { revalidateStorefront, revalidateStorefrontProduct } from "@/lib/storefront";
 import { ActionError, run } from "./result";
 
 /**
@@ -97,7 +97,8 @@ export async function setProductBulbs(
       throw new ActionError(t("defaultRequired"));
     }
     await asActionError(() => catalog.setProductBulbs(productId, bulbIds, defaultBulbId));
-    revalidateStorefront();
+    // One fixture's options, which no card shows.
+    await revalidateStorefrontProduct({ id: productId }, { cards: false });
     revalidatePath(PATH);
     revalidatePath(`/dashboard/products/${productId}`);
   });
