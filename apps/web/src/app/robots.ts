@@ -1,4 +1,4 @@
-import { SHOP_LANDING_PATHS } from "@/lib/shop-crawl";
+import { LEGACY_SHOP_URLS } from "@/lib/shop-crawl";
 import { SITE_URL } from "@/lib/site";
 import type { MetadataRoute } from "next";
 
@@ -10,12 +10,18 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: ["/", ...["", "/en", "/ar"].flatMap((prefix) =>
-          SHOP_LANDING_PATHS.filter((path) => path.includes("?")).map((path) => `${prefix}${path}$`),
-        )],
-        disallow: [...PRIVATE, "/products?", "/*/products?",
-          // Only the finite landing pages above are crawlable. Canonicals alone
-          // do not stop crawlers traversing every checkbox permutation.
+        // The landing pages' old query-string addresses are indexed, and
+        // they redirect to the path with that query string kept. Both forms
+        // stay fetchable, exactly ($) and nothing longer, so a crawler
+        // follows the redirect to the page instead of stopping at the rule
+        // below. The longest matching rule wins, so these outrank it.
+        allow: ["/", ...["", "/en", "/ar"].flatMap((prefix) => LEGACY_SHOP_URLS.map((url) => `${prefix}${url}$`))],
+        disallow: [...PRIVATE,
+          // The shop's landing pages are paths (/products/indoor/linear) and
+          // crawlable. A query string on one is a filtered view of the same
+          // page: canonicals alone do not stop crawlers traversing every
+          // checkbox permutation.
+          "/products?", "/*/products?", "/products/*?", "/*/products/*?",
           "/*?*sort=", "/*?*min=", "/*?*max=", "/*?*q=", "/*?*sale="],
       },
       {

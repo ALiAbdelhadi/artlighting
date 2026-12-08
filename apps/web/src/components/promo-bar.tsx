@@ -1,7 +1,6 @@
 "use client";
 
 import { Link } from "@/i18n/navigation";
-import { familySlug } from "@repo/catalog/families";
 import {
   formatPercent,
   formatNumber,
@@ -13,6 +12,7 @@ import { Onward } from "@/components/editorial/arrow";
 import { Tag, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useState, useSyncExternalStore } from "react";
+import { familyHref } from "@/lib/shop-url";
 
 const DISMISS_EVENT = "artlighting:promo-dismissed";
 function subscribe(listener: () => void) {
@@ -142,7 +142,7 @@ function PromotionLine({
               : t("on.cart");
   const target =
     coverage.kind === "family"
-      ? `/products?family=${familySlug(coverage.family)}`
+      ? familyHref(coverage.family)
       : "/products";
   const endDate = promotion.endsAt
     ? new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-GB", {

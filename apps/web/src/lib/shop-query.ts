@@ -21,6 +21,9 @@ export interface ShopQuery {
   q: string;
 }
 
+/** The query-string keys the shop reads; anything else in a URL is not its own. */
+export const SHOP_KEYS = ["family", "brand", "type", "sale", "min", "max", "sort", "q", "page"] as const;
+
 /** The brands the shop filters by; any other `brand=` value is dropped. */
 export const SHOP_BRANDS = ["balcom", "mister-led"] as const;
 
@@ -64,7 +67,7 @@ export function parseShopQuery(
   };
 }
 
-/** Equivalent filter URLs must share a cache entry, including generated links. */
+/** Equivalent selections must make one URL, whatever order they were picked in. */
 export function normalizeShopParams(params: ShopParams): ShopParams {
   const query = parseShopQuery(params);
   const result: ShopParams = {};
@@ -87,46 +90,13 @@ export function normalizeShopParams(params: ShopParams): ShopParams {
 }
 
 /**
- * The finite public landing shelves: the indexable ones (the rest are
- * noindex), and the base of every cached shelf (see isShelfQuery).
+ * The one family, and the one described lighting type in it, that a query is
+ * narrowed to: what gives a view its own heading, breadcrumb, metadata and
+ * path (/products/<family>/<type>). Any other selection has neither.
  */
-export function isCacheableShopQuery(query: ShopQuery): boolean {
-  return (
-    !query.q &&
-    query.priceMin === null &&
-    query.priceMax === null &&
-    query.page === 1 &&
-    query.sort === "featured" &&
-    !query.onSale &&
-    query.brands.length === 0 &&
-    query.families.length <= 1 &&
-    query.types.length <= 1 &&
-    query.types.every((id) => LIGHTING_TYPES.some((type) => type.id === id && type.family === query.families[0]))
-  );
-}
-
-/**
- * The most result pages a shelf is cached for. The proxy cannot know a
- * shelf's real page count, and a page past the last renders the last, so
- * the cap keeps a crawler stepping through `page=` from minting cache
- * entries without end. 8 pages of 24 is beyond today's catalogue (about
- * 5); anything past it still works, rendered per request.
- */
-export const MAX_SHELF_PAGE = 8;
-
-/**
- * A landing shelf with at most one brand, any sort, the on-sale toggle and
- * an early page: a finite set (the brands are SHOP_BRANDS; an unknown one
- * never gets this far), so each is rendered once and cached (the shelf
- * route and the remote render cache) instead of per request. One brand is
- * what the legacy /category/<brand> redirects and the about-us brand links
- * land on. Indexing is unchanged: only isCacheableShopQuery's shelves are
- * indexable, these stay noindex.
- */
-export function isShelfQuery(query: ShopQuery): boolean {
-  return (
-    query.page <= MAX_SHELF_PAGE &&
-    query.brands.length <= 1 &&
-    isCacheableShopQuery({ ...query, page: 1, sort: "featured", onSale: false, brands: [] })
-  );
+export function shopLanding(query: Pick<ShopQuery, "families" | "types">) {
+  const family = query.families.length === 1 ? query.families[0]! : null;
+  // The exact id only: a path has one spelling, and "Linear" matches no product.
+  const type = family && query.types.length === 1 ? LIGHTING_TYPES.find((type) => type.id === query.types[0] && type.family === family) : undefined;
+  return { family, type };
 }

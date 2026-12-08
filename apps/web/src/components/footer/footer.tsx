@@ -6,11 +6,11 @@ import {
   SHOWROOM_SOCIAL,
   SHOWROOM_WHATSAPP,
 } from "@/lib/showroom";
-import { familySlug } from "@repo/catalog/families";
 import { Facebook, Instagram, Youtube } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import ChangeTheme from "../theme-changer";
 import { cacheLife } from "next/cache";
+import { familyHref } from "@/lib/shop-url";
 
 /**
  * The footer, as the company's index.
@@ -41,15 +41,15 @@ export default async function Footer() {
         { name: t("allProducts"), href: "/products" },
         {
           name: tFamily("INDOOR"),
-          href: `/products?family=${familySlug("INDOOR")}`,
+          href: familyHref("INDOOR"),
         },
         {
           name: tFamily("OUTDOOR"),
-          href: `/products?family=${familySlug("OUTDOOR")}`,
+          href: familyHref("OUTDOOR"),
         },
         {
           name: tFamily("CHANDELIER"),
-          href: `/products?family=${familySlug("CHANDELIER")}`,
+          href: familyHref("CHANDELIER"),
         },
         { name: t("offers"), href: "/products?sale=1&sort=discount" },
       ],

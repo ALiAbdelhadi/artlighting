@@ -1,12 +1,12 @@
-import { Link } from "@/i18n/navigation";
 import { absoluteUrl } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { SECTION_FRAME } from "@/components/section-heading";
 import { getTranslations } from "next-intl/server";
 import type { ReactNode } from "react";
+import { BreadcrumbTrail, type Crumb } from "./breadcrumb-trail";
 import { JsonLd } from "./json-ld";
 
-export type Crumb = { label: string; href?: string };
+export type { Crumb };
 
 /**
  * The trail from home to this page, visible and as structured data.
@@ -22,40 +22,27 @@ export async function Breadcrumbs({ locale, items, className }: { locale: string
 
   return (
     <>
-      <nav aria-label={t("breadcrumb")} className={cn("text-[length:var(--text-xs)] text-muted-foreground", className)}>
-        <ol className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {trail.map((crumb, index) => {
-            const last = index === trail.length - 1;
-            return (
-              <li key={`${crumb.label}-${index}`} className="flex items-center gap-2">
-                {crumb.href && !last ? (
-                  <Link href={crumb.href} className="transition-colors duration-[var(--dur-hover)] hover:text-foreground">
-                    {crumb.label}
-                  </Link>
-                ) : (
-                  <span aria-current={last ? "page" : undefined} className={last ? "text-foreground" : undefined}>
-                    {crumb.label}
-                  </span>
-                )}
-                {!last && <span aria-hidden className="text-border">/</span>}
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
-      <JsonLd
-        data={{
-          "@context": "https://schema.org",
-          "@type": "BreadcrumbList",
-          itemListElement: trail.map((crumb, index) => ({
-            "@type": "ListItem",
-            position: index + 1,
-            name: crumb.label,
-            ...(crumb.href ? { item: absoluteUrl(locale, crumb.href) } : {}),
-          })),
-        }}
-      />
+      <BreadcrumbTrail label={t("breadcrumb")} trail={trail} className={className} />
+      <BreadcrumbJsonLd locale={locale} trail={trail} />
     </>
+  );
+}
+
+/** The trail as structured data, for a page that draws the visible one itself (the shop). */
+export function BreadcrumbJsonLd({ locale, trail }: { locale: string; trail: Crumb[] }) {
+  return (
+    <JsonLd
+      data={{
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: trail.map((crumb, index) => ({
+          "@type": "ListItem",
+          position: index + 1,
+          name: crumb.label,
+          ...(crumb.href ? { item: absoluteUrl(locale, crumb.href) } : {}),
+        })),
+      }}
+    />
   );
 }
 

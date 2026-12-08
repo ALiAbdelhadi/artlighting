@@ -3,25 +3,38 @@ import { MIN_SEARCH_LENGTH, SEARCH_SHOWN } from "@/actions/search-limits";
 import type { ShopCard } from "@/lib/shop.server";
 
 /**
- * A card as /api/search-index publishes it: what the search rows and the
- * recently-viewed rail's ProductCard read, and nothing they don't (the
- * sort-only fields stay on the server).
+ * A card as /api/search-index publishes it: everything a ProductCard reads,
+ * and what the shop filters, facets and sorts on (lib/shop-filter.ts).
  */
-export type IndexCard = Omit<ShopCard, (typeof INDEX_OMITTED)[number]>;
-
-/** ShopCard fields no browser reader uses; the route leaves them out. */
-export const INDEX_OMITTED = ["effectivePrice", "featured", "createdAt", "lightingTypeSlug"] as const;
+export type IndexCard = ShopCard;
 
 /**
- * The catalogue in the browser: the header search and the recently-viewed
- * rail read the cards from /api/search-index/<locale>, a prerendered,
- * CDN-cached response, instead of calling a server action each time.
+ * Cards show stock only at or below 5 (product-card.tsx, LOW_STOCK), so a
+ * higher count is published as 6: the same card, without listing the exact
+ * inventory of every product in a public file or a page's HTML.
+ */
+const SHOWN_STOCK_CAP = 6;
+
+/** One card as sent to the browser: stock capped. */
+export function publishedCard(card: ShopCard): IndexCard {
+  return typeof card.quantity === "number" && card.quantity > SHOWN_STOCK_CAP
+    ? { ...card, quantity: SHOWN_STOCK_CAP }
+    : card;
+}
+
+/**
+ * The catalogue in the browser: the shop's filters, the header search and
+ * the recently-viewed rail read the cards from /api/search-index/<locale>,
+ * a prerendered, CDN-cached response, instead of asking a function each time.
  *
  * Fetched once per locale on first need and kept in memory. A tab left
  * open refetches after INDEX_TTL, so its prices and stock do not drift far
  * from what the shop pages show.
  */
 const INDEX_TTL = 10 * 60 * 1000;
+
+/** A request that hangs is a failed one: the shop shows "try again" instead of a skeleton forever. */
+const INDEX_TIMEOUT = 15 * 1000;
 
 interface IndexEntry {
   at: number;
@@ -51,7 +64,7 @@ export function loadCatalogueIndex(locale: string): Promise<IndexCard[]> {
   const next: IndexEntry = {
     at: Date.now(),
     ready: previous,
-    cards: fetch(`/api/search-index/${key}`)
+    cards: fetch(`/api/search-index/${key}`, { signal: AbortSignal.timeout(INDEX_TIMEOUT) })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Search index: ${response.status}`);
         const cards: unknown = await response.json();

@@ -2,6 +2,7 @@ import { APPLICATIONS } from "@/content/applications";
 import { GUIDE } from "@/content/guide";
 import { COLLECTION_HREF } from "@/app/[locale]/(main)/(pages)/new-collection/collection-links";
 import { projectsFor } from "@/lib/projects";
+import { isShopLanding } from "@/lib/shop-crawl";
 
 /**
  * Which paths the storefront answers, checked in the proxy before a page
@@ -25,7 +26,6 @@ const LEAF_PAGES = new Set([
   "contact-us",
   "faqs",
   "privacy",
-  "products",
   "returns",
   "services",
   "shipping",
@@ -64,6 +64,8 @@ export function isKnownPath(segments: string[]): boolean {
   const [page, slug, ...rest] = segments;
   if (page === undefined) return true;
   if (OPEN_PAGES.has(page)) return true;
+  // The shop: itself, a family, or a lighting type of that family.
+  if (page === "products") return isShopLanding(`/${segments.join("/")}`);
   if (LEAF_PAGES.has(page)) return slug === undefined;
   if (page in SLUG_PAGES) {
     if (slug === undefined) return true;

@@ -28,6 +28,43 @@ function getCorsOriginHeader() {
   return allowedOrigins[0];
 }
 
+/**
+ * The shop's landing pages used to be query strings on /products
+ * (?family=indoor, ?family=indoor&type=linear); they are paths now
+ * (/products/indoor/linear), each prerendered. The old addresses are in
+ * search indexes and shared links, so each answers 308 to its path. A
+ * redirect here is applied by the router: no proxy run, no function.
+ *
+ * Only a single family, and a single lighting type that has a page of its
+ * own, are moved. A value the rule does not match exactly (two families,
+ * two types, a type from another family) is left where it is, and the page
+ * it lands on reads its query string in the browser — as it reads the one
+ * this redirect passes through, so no part of a selection is lost. The
+ * type lists are LIGHTING_TYPES (src/content/lighting-types.ts) as
+ * literals; src/lib/shop-crawl.test.ts fails when the two drift.
+ */
+const SHOP_TYPE_PAGES = {
+  indoor: "panel-light|linear|cob|double-spotlight|track-light|strip",
+  outdoor: "uplight|spikes|bollard|pole|flood-light|wall-washer",
+};
+const shopRedirects = [
+  ...Object.entries(SHOP_TYPE_PAGES).map(([family, types]) => ({
+    source: "/:locale(en|ar)/products",
+    has: [
+      { type: "query" as const, key: "family", value: family },
+      { type: "query" as const, key: "type", value: `(?<type>${types})` },
+    ],
+    destination: `/:locale/products/${family}/:type`,
+    permanent: true,
+  })),
+  {
+    source: "/:locale(en|ar)/products",
+    has: [{ type: "query" as const, key: "family", value: "(?<family>indoor|outdoor|chandelier)" }],
+    destination: "/:locale/products/:family",
+    permanent: true,
+  },
+];
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -69,6 +106,11 @@ const nextConfig: NextConfig = {
     // and keep each worker to a few pages at a time.
     staticGenerationMaxConcurrency: 4,
     staticGenerationRetryCount: 3,
+    // Each build worker opens its own pool of up to 10 websockets. With one
+    // worker per core (9 on a 10-core Mac) the handshakes queued past
+    // undici's 10 s connect timeout, which surfaces as "[object ErrorEvent]".
+    // One failed cache fill then fails every page waiting on it.
+    cpus: 4,
     optimizePackageImports: ["lucide-react"],
   },
   images: {
@@ -118,6 +160,7 @@ const nextConfig: NextConfig = {
         destination: "/",
         permanent: true,
       },
+      ...shopRedirects,
     ];
   },
   async headers() {

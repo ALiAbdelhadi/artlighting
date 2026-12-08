@@ -1,15 +1,21 @@
-import { shopLinkRel } from "@/lib/shop-crawl";
 import { Onward } from "@/components/editorial/arrow";
 import { Check } from "lucide-react";
-import { applicationsForType } from "@/content/applications";
 import { pick } from "@/content/l10n";
 import { FAMILY_INTRO, LIGHTING_TYPES } from "@/content/lighting-types";
 import { Link } from "@/i18n/navigation";
 import { cn } from "@/lib/utils";
 import { setParam, type ShopParams } from "@/lib/shop-url";
-import type { Facet } from "@/lib/shop.server";
+import type { Facet } from "@/lib/shop-filter";
 import type { ProductFamily } from "@repo/catalog/families";
-import { getTranslations } from "next-intl/server";
+import { useTranslations } from "next-intl";
+import { ShopAction, type ShopGo } from "./shop-action";
+
+/**
+ * An application as the intro's "used in" line reads it: the page's server
+ * half sends these few fields rather than the browser loading every
+ * application's copy (content/applications.ts) to print their names.
+ */
+export type IntroApplication = { slug: string; name: string; types: string[]; families: ProductFamily[] };
 
 /**
  * A family, introduced as a system rather than a grid.
@@ -17,36 +23,36 @@ import { getTranslations } from "next-intl/server";
  * When the shop is narrowed to one family, it opens with what that family
  * is for and — for the architectural families — each lighting type in it
  * with the job it does, so "COB", "linear" and "wall washer" mean
- * something before the products do. Each type is a filter link that keeps
- * the rest of the query. Only types with products in the current results
+ * something before the products do. Each type is a filter that keeps the
+ * rest of the selection. Only types with products in the current results
  * are listed; the applications line points to the spaces the family serves.
  */
-export async function FamilyIntro({
+export function FamilyIntro({
   family,
   locale,
   params,
+  go,
   typeFacets,
   activeTypes,
+  applications: allApplications,
 }: {
   family: ProductFamily;
   locale: string;
   params: ShopParams;
+  go: ShopGo;
   typeFacets: Facet[];
   activeTypes: string[];
+  applications: IntroApplication[];
 }) {
-  const t = await getTranslations({ locale, namespace: "shop" });
+  const t = useTranslations("shop");
   const intro = FAMILY_INTRO[family];
   const counts = new Map(typeFacets.map((facet) => [facet.value, facet.count]));
   const types = LIGHTING_TYPES.filter((type) => type.family === family && (counts.get(type.id) ?? 0) > 0);
   const chosen = types.filter((type) => activeTypes.includes(type.id));
-  const applications = [
-    ...new Map(
-      (types.length ? types.flatMap((type) => applicationsForType(type.id)) : applicationsForType(null, family)).map((application) => [
-        application.slug,
-        application,
-      ]),
-    ).values(),
-  ];
+  // The spaces its listed types serve; for a family without described types, the family's own.
+  const applications = allApplications.filter((application) =>
+    types.length ? types.some((type) => application.types.includes(type.id)) : application.families.includes(family),
+  );
 
   return (
     <section aria-label={pick(intro.title, locale)} className="border-b border-border py-5 md:py-8">
@@ -76,7 +82,7 @@ export async function FamilyIntro({
             className="mt-3 flex gap-2 max-md:-mx-4 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:px-4 max-md:pb-1 max-md:[scrollbar-width:none] sm:max-md:-mx-6 sm:max-md:px-6 md:flex-wrap"
           >
             <li>
-              <TypeChip href={setParam(params, "type", null)} active={activeTypes.length === 0} name={t("allTypes")} />
+              <TypeChip href={setParam(params, "type", null)} go={go} active={activeTypes.length === 0} name={t("allTypes")} />
             </li>
             {types.map((type) => {
               const active = activeTypes.includes(type.id);
@@ -84,6 +90,7 @@ export async function FamilyIntro({
                 <li key={type.id}>
                   <TypeChip
                     href={setParam(params, "type", active ? null : type.id)}
+                    go={go}
                     active={active}
                     name={pick(type.name, locale)}
                     count={counts.get(type.id)}
@@ -115,7 +122,7 @@ export async function FamilyIntro({
               href={`/applications/${application.slug}`}
               className="group inline-flex min-h-10 items-center gap-1.5 text-muted-foreground underline-offset-4 transition-colors duration-[var(--dur-hover)] hover:text-foreground hover:underline sm:min-h-0"
             >
-              {pick(application.name, locale)}
+              {application.name}
               <Onward className="size-3.5" />
             </Link>
           ))}
@@ -125,13 +132,11 @@ export async function FamilyIntro({
   );
 }
 
-function TypeChip({ href, active, name, count }: { href: string; active: boolean; name: string; count?: number }) {
+function TypeChip({ href, go, active, name, count }: { href: string; go: ShopGo; active: boolean; name: string; count?: number }) {
   return (
-    <Link
-      prefetch={false}
-      rel={shopLinkRel(href)}
+    <ShopAction
       href={href}
-      scroll={false}
+      go={go}
       aria-current={active ? "true" : undefined}
       className={cn(
         "inline-flex h-10 items-center gap-2 rounded-md border px-3.5 text-[length:var(--text-sm)] font-medium whitespace-nowrap",
@@ -149,6 +154,6 @@ function TypeChip({ href, active, name, count }: { href: string; active: boolean
           {count}
         </span>
       )}
-    </Link>
+    </ShopAction>
   );
 }

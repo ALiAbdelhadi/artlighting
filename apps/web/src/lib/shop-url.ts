@@ -1,12 +1,16 @@
-import { normalizeShopParams } from "./shop-query";
+import { familySlug, type ProductFamily } from "@repo/catalog/families";
+import { normalizeShopParams, parseShopQuery, shopLanding } from "./shop-query";
 
 /**
- * Building shop URLs from the current query.
+ * Shop URLs: from a selection to its address and back.
  *
- * Every filter is a link, not client state: it works before JavaScript
- * loads, the back button undoes it, and a filtered page can be shared. This
- * is the one place that knows how a query becomes a URL, so a chip, a
- * facet and the sort select cannot disagree about it.
+ * One family, and one described lighting type in it, are path segments
+ * (/products/indoor/linear): those pages are prerendered. Everything else
+ * (brand, sale, price, more families or types, sort, search, page) is a
+ * query string the browser applies over the catalogue index, so the address
+ * is still shareable and the back button still undoes a filter. This is the
+ * one place that knows how a selection becomes a URL, so a chip, a facet,
+ * the sort select and a link in the header cannot disagree about it.
  */
 
 export type ShopParams = Record<string, string | string[] | undefined>;
@@ -34,12 +38,55 @@ function toHref(map: Map<string, string[]>): string {
   for (const [key, values] of map) {
     if (values.length) params[key] = LIST_KEYS.has(key) ? values.join(",") : values[0];
   }
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(normalizeShopParams(params))) {
-    search.set(key, String(value));
+  return shopHref(params);
+}
+
+/**
+ * The one address of a selection, without the locale: its landing page's
+ * path, then whatever the path does not say as a query string.
+ */
+export function shopHref(params: ShopParams): string {
+  const rest = normalizeShopParams(params);
+  const { family, type } = shopLanding(parseShopQuery(rest));
+  let path = "/products";
+  if (family) {
+    path += `/${familySlug(family)}`;
+    delete rest.family;
   }
+  if (type) {
+    path += `/${type.id}`;
+    delete rest.type;
+  }
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(rest)) search.set(key, String(value));
   const query = search.toString();
-  return query ? `/products?${query}` : "/products";
+  return query ? `${path}?${query}` : path;
+}
+
+/**
+ * A family's landing page, or one lighting type in it: that type's own page
+ * when it has one, the family's page filtered to it otherwise. For links
+ * from outside the shop (the header, the footer, a product page).
+ */
+export function familyHref(family: ProductFamily, type?: string): string {
+  return shopHref({ family: familySlug(family), type });
+}
+
+/**
+ * The selection a shop address stands for: the family and type in its path
+ * joined with whatever its query string adds. `href` has no locale:
+ * "/products/indoor?brand=balcom". Keys that are not the shop's are kept as
+ * they came; normalizeShopParams drops them.
+ */
+export function shopParams(href: string): ShopParams {
+  const [path = "", search = ""] = href.split("?");
+  const [, , family, type] = path.split("/");
+  // No prototype: ?constructor=1 or ?__proto__=1 must find nothing there.
+  const params: Record<string, string[]> = Object.create(null);
+  new URLSearchParams(search).forEach((value, key) => (params[key] ??= []).push(value));
+  if (family) (params.family ??= []).push(family);
+  if (type) (params.type ??= []).push(type);
+  return params;
 }
 
 /** Adds the value if absent, removes it if present. */

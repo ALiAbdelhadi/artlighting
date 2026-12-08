@@ -19,7 +19,7 @@ import {
 } from "@repo/ui/components/sheet";
 import { ChandelierItems, IndoorItems, OutdoorItems } from "@/constants";
 import { Link, usePathname } from "@/i18n/navigation";
-import { familySlug, type ProductFamily } from "@repo/catalog/families";
+import type { ProductFamily } from "@repo/catalog/families";
 import { cn } from "@/lib/utils";
 import type { Application } from "@/content/applications";
 import { pick } from "@/content/l10n";
@@ -32,6 +32,7 @@ import LanguageSwitcher from "../language-switcher";
 import AuthSection from "./auth-section";
 import { AuthSectionWrapper } from "./auth-section-wrapper";
 import { SearchHeader } from "./search-header";
+import { familyHref } from "@/lib/shop-url";
 
 /**
  * The header: how a customer understands the company, not how the
@@ -197,15 +198,15 @@ export default function Header({
                     {[
                       { href: "/products", label: t("all-products") },
                       {
-                        href: `/products?family=${familySlug("INDOOR")}`,
+                        href: familyHref("INDOOR"),
                         label: tFamily("INDOOR"),
                       },
                       {
-                        href: `/products?family=${familySlug("OUTDOOR")}`,
+                        href: familyHref("OUTDOOR"),
                         label: tFamily("OUTDOOR"),
                       },
                       {
-                        href: `/products?family=${familySlug("CHANDELIER")}`,
+                        href: familyHref("CHANDELIER"),
                         label: tFamily("CHANDELIER"),
                       },
                       {
@@ -283,7 +284,7 @@ export default function Header({
                   <div className="grid w-[min(44rem,calc(100vw-3rem))] grid-cols-[repeat(3,minmax(0,1fr))] gap-6 p-6">
                     <ShopColumn
                       title={tFamily("INDOOR")}
-                      href={`/products?family=${familySlug("INDOOR")}`}
+                      href={familyHref("INDOOR")}
                       links={IndoorItems.map((item) => ({
                         key: item.id,
                         label: tProducts(`indoor.${item.id}`),
@@ -293,7 +294,7 @@ export default function Header({
                     />
                     <ShopColumn
                       title={tFamily("OUTDOOR")}
-                      href={`/products?family=${familySlug("OUTDOOR")}`}
+                      href={familyHref("OUTDOOR")}
                       links={OutdoorItems.map((item) => ({
                         key: item.id,
                         label: tProducts(`outdoor.${item.id}`),
@@ -303,7 +304,7 @@ export default function Header({
                     />
                     <ShopColumn
                       title={tFamily("CHANDELIER")}
-                      href={`/products?family=${familySlug("CHANDELIER")}`}
+                      href={familyHref("CHANDELIER")}
                       links={ChandelierItems.slice(0, 8).map((item) => ({
                         key: item.id,
                         label: tProducts(`chandelier.${item.id}`),
@@ -312,7 +313,7 @@ export default function Header({
                       browse={t("browse")}
                       more={{
                         label: t("models"),
-                        href: `/products?family=${familySlug("CHANDELIER")}`,
+                        href: familyHref("CHANDELIER"),
                       }}
                     />
                   </div>
@@ -406,12 +407,12 @@ export default function Header({
         >
           {[
             { href: "/products", label: t("all-products") },
-            { href: "/products?family=indoor", label: t("indoorShort") },
+            { href: "/products/indoor", label: t("indoorShort") },
             {
-              href: "/products?family=chandelier",
+              href: "/products/chandelier",
               label: t("chandelierShort"),
             },
-            { href: "/products?family=outdoor", label: t("outdoorShort") },
+            { href: "/products/outdoor", label: t("outdoorShort") },
             { href: "/products?sale=1&sort=discount", label: tNav("offers") },
           ].map((item) => (
             <Link
@@ -430,7 +431,7 @@ export default function Header({
 
 /** A lighting type, as the shop addresses it: the family plus the type facet. */
 function shopHref(family: ProductFamily, typeId: string) {
-  return `/products?family=${familySlug(family)}&type=${encodeURIComponent(typeId.toLowerCase())}`;
+  return familyHref(family, typeId.toLowerCase());
 }
 
 const navTrigger =

@@ -2,7 +2,7 @@ import { Link } from "@/i18n/navigation";
 import { SECTION_FRAME, SectionHeading } from "@/components/section-heading";
 import { formatNumber } from "@/lib/numbers";
 import type { HomeData } from "@/lib/shop.server";
-import { familySlug, type ProductFamily } from "@repo/catalog/families";
+import type { ProductFamily } from "@repo/catalog/families";
 import { LIGHTING_TYPES } from "@/content/lighting-types";
 import { pick } from "@/content/l10n";
 import Image from "next/image";
@@ -38,6 +38,7 @@ const SHORTCUTS = [
 ];
 
 import { getTranslations } from "next-intl/server";
+import { familyHref } from "@/lib/shop-url";
 
 /** Clear photo shelves and compact type links, all backed by active catalogue rows. */
 export async function CategoryTiles({
@@ -81,7 +82,7 @@ export async function CategoryTiles({
           ({ family, image, position }) => (
             <li key={family}>
               <Link
-                href={`/products?family=${familySlug(family)}`}
+                href={familyHref(family)}
                 className="group block h-full rounded-md"
               >
                 <div className="relative aspect-[4/5] overflow-hidden rounded-md bg-secondary sm:aspect-[16/10]">
@@ -138,7 +139,7 @@ export async function CategoryTiles({
               return (
                 <li key={`${type.family}:${type.id}`}>
                   <Link
-                    href={`/products?family=${familySlug(type.family)}&type=${encodeURIComponent(type.id)}`}
+                    href={familyHref(type.family, type.id)}
                     className="group flex min-h-12 items-center gap-2.5 border-b border-border py-2.5 text-sm font-medium transition-colors duration-150 hover:text-primary"
                   >
                     <span>{copy ? pick(copy.name, locale) : type.name}</span>

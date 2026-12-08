@@ -1,28 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 import createIntlMiddleware from "next-intl/middleware";
 import { routing } from "./i18n/routing";
-import { familyFromSlug, familySlug } from "@repo/catalog/families";
+import { familyFromSlug } from "@repo/catalog/families";
 import { isKnownPath, legacyTarget } from "./lib/known-routes";
 import { getSessionCookie } from "better-auth/cookies";
 import { SIGNED_IN_HINT, SIGNED_IN_HINT_MAX_AGE } from "./lib/auth-hint";
-import { SHELF_SEGMENT, shelfKeyFor } from "./lib/shop-shelf";
+import { shopHref } from "./lib/shop-url";
 
 // Create intl middleware instance
 const intlMiddleware = createIntlMiddleware(routing);
 
 export default function middleware(req: NextRequest) {
   const response = intlMiddleware(req);
-
-  // A landing shelf of the shop is served from its prerendered page (see
-  // lib/shop-shelf.ts).
-  const shelf = shelfPath(req);
-  if (shelf && !isRedirect(response)) {
-    const rewritten = NextResponse.rewrite(new URL(shelf, req.nextUrl.origin));
-    response.headers.forEach((value, key) => {
-      if (key !== "x-middleware-next") rewritten.headers.set(key, value);
-    });
-    return withCookies(req, rewritten);
-  }
 
   // The retired category funnel. The pages under it redirect too, but a
   // loading.tsx above them means the response has already started
@@ -116,20 +105,6 @@ function malformedPreviewPath(segments: string[]): boolean {
   return deeper.length > 0 || !PRODUCT_SEGMENT.test(product ?? "");
 }
 
-/**
- * The prerendered shelf for a request to /<locale>/products, or null:
- * another page, or a filter combination that is not a landing shelf.
- */
-function shelfPath(req: NextRequest): string | null {
-  if (req.method !== "GET") return null;
-  const parsed = localeSegments(req.nextUrl.pathname);
-  if (!parsed || parsed.segments.length !== 1 || parsed.segments[0] !== "products") return null;
-  const params: Record<string, string[]> = {};
-  req.nextUrl.searchParams.forEach((value, key) => (params[key] ??= []).push(value));
-  const key = shelfKeyFor(params);
-  return key ? `/${parsed.locale}/products/${SHELF_SEGMENT}/${key}` : null;
-}
-
 function withCookies(req: NextRequest, response: NextResponse): NextResponse {
   return withSignedInHint(req, response);
 }
@@ -175,19 +150,14 @@ function shopUrl(pathname: string): string | null {
   // Five segments after the locale is a product page, not a listing.
   if (product) return null;
 
-  const shop = `/${locale}/products`;
-  if (!brand) return shop;
+  if (!brand) return `/${locale}/products`;
   if (brand !== "balcom" && brand !== "mister-led") return null;
 
-  const query = new URLSearchParams({ brand });
-  if (section) {
-    const family = familyFromSlug(section);
-    // An unknown section is a 404, handled below, not a redirect.
-    if (!family) return null;
-    query.set("family", familySlug(family));
-    if (type) query.set("type", type.toLowerCase());
-  }
-  return `${shop}?${query.toString()}`;
+  // An unknown section is a 404, handled below, not a redirect.
+  if (section && !familyFromSlug(section)) return null;
+  // Straight to the landing's own path (/products/indoor/linear?brand=balcom):
+  // the query form would be redirected again by next.config.ts.
+  return `/${locale}${shopHref({ brand, family: section, type: type?.toLowerCase() })}`;
 }
 
 /**
@@ -246,44 +216,31 @@ function legacyUrl(pathname: string): string | null {
  *   writes no locale cookie (see i18n/routing.ts), and the guest cookie is
  *   not set here (see lib/guest-token.ts). The locale of a render does not
  *   come from here: i18n/request.ts reads it from the [locale] segment.
- * - /<locale>/products runs only when its query can be a cached shelf
- *   (lib/shop-query.ts, isShelfQuery), the one thing the proxy does there
- *   (shelfPath). A search or price in the query rules that out, so such a
- *   request goes straight to the page. A brand does not: one brand is a
- *   shelf (the legacy /category/<brand> redirects land there).
+ * - The shop's landing pages (/<locale>/products, a family under it, a
+ *   lighting type under that) are prerendered and never read the query
+ *   string, which the browser applies (components/shop/shop-explorer.tsx).
+ *   So they are in the list below whatever their query string says, and a
+ *   path under /products that is not a landing still comes through here
+ *   for its 404 (lib/known-routes.ts).
  *
  * Next reads this at build time, so everything is a literal: the cookie
  * names are SIGNED_IN_HINT and Better Auth's session cookie (plain and
- * __Secure-); the query keys are the ones lib/shop-query.ts reads. The list
- * of prerendered paths fails safe: a page missing from it still goes
- * through the proxy, as every page did before.
+ * __Secure-); the shop's paths are SHOP_LANDING_PATHS (lib/shop-crawl.ts,
+ * whose test checks them against this). The list of prerendered paths fails
+ * safe: a page missing from it still goes through the proxy, as every page
+ * did before.
  */
 export const config = {
   matcher: [
-    // Everything that is not one of the prerendered paths or the shop:
-    // always. A product path is skipped only in lower case; any other case
-    // comes through here to be redirected (lowercaseProductUrl).
+    // Everything that is not one of the prerendered paths: always. A product
+    // path is skipped only in lower case; any other case comes through here
+    // to be redirected (lowercaseProductUrl).
     {
-      source: "/((?!api|trpc|_next|_vercel|.*\\..*|(?:en|ar)(?:/(?:about-us|blog|contact-us|faqs|privacy|returns|services|shipping|terms|warranty|all-projects|applications|lighting-guide|new-collection|products)|/category/(?:balcom|mister-led)/(?:indoor|outdoor|chandelier)/[a-z0-9_-]{1,64}/[a-z0-9_-]{1,64})?$).*)",
+      source: "/((?!api|trpc|_next|_vercel|.*\\..*|(?:en|ar)(?:/(?:about-us|blog|contact-us|faqs|privacy|returns|services|shipping|terms|warranty|all-projects|applications|lighting-guide|new-collection|products(?:/(?:chandelier|indoor(?:/(?:panel-light|linear|cob|double-spotlight|track-light|strip))?|outdoor(?:/(?:uplight|spikes|bollard|pole|flood-light|wall-washer))?))?)|/category/(?:balcom|mister-led)/(?:indoor|outdoor|chandelier)/[a-z0-9_-]{1,64}/[a-z0-9_-]{1,64})?$).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },
         { type: "header", key: "next-action" },
-      ],
-    },
-    // The shop, only while its query can still be a cached shelf: the keys
-    // below are the ones that rule a shelf out (lib/shop-query.ts,
-    // isShelfQuery), and with any of them the proxy has nothing to do here.
-    // A page, sort, sale or brand still can be a shelf, so those come through.
-    {
-      source: "/:locale(en|ar)/products",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-        { type: "header", key: "next-action" },
-        { type: "query", key: "q" },
-        { type: "query", key: "min" },
-        { type: "query", key: "max" },
       ],
     },
     // Any page: a session cookie without the signed-in marker, or the reverse.

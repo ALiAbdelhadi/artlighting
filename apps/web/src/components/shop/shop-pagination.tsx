@@ -1,36 +1,39 @@
-import { shopLinkRel } from "@/lib/shop-crawl";
-import { Link } from "@/i18n/navigation";
 import { formatNumber } from "@/lib/numbers";
 import { setParam, type ShopParams } from "@/lib/shop-url";
 import { cn } from "@/lib/utils";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { getTranslations } from "next-intl/server";
+import { useLocale, useTranslations } from "next-intl";
+import { ShopAction, type ShopGo } from "./shop-action";
+
+/** The "page 2 of 5" line: the results region is described by it (ShopExplorer). */
+export const PAGE_OF_ID = "shop-page-of";
 
 /**
- * Pages of results, as links.
+ * Pages of results.
  *
- * The shop rendered every match in one response — 117 cards, and every
- * image in them, before the first row was useful. The page number is part
- * of the URL like every filter here, so the back button, a shared link
- * and a crawler all see the same list.
+ * The shop once rendered every match at once — 117 cards, and every image
+ * in them, before the first row was useful. The page number is part of the
+ * URL like every filter here, so the back button and a shared link see the
+ * same list.
  *
  * Numbers near the current page, ends always, an ellipsis for the gap:
  * enough to jump without printing a row of twenty.
  */
-export async function ShopPagination({
+export function ShopPagination({
   page,
   pageCount,
   params,
-  locale,
+  go,
 }: {
   page: number;
   pageCount: number;
   params: ShopParams;
-  locale: string;
+  go: ShopGo;
 }) {
+  const t = useTranslations("shop");
+  const locale = useLocale();
   if (pageCount <= 1) return null;
 
-  const t = await getTranslations({ locale, namespace: "shop" });
   const n = (value: number) => formatNumber(value, locale === "ar" ? "ar" : "en");
   const href = (target: number) => setParam(params, "page", target === 1 ? null : String(target));
 
@@ -48,6 +51,7 @@ export async function ShopPagination({
     <nav aria-label={t("pagination")} className="mt-12 flex flex-wrap items-center justify-center gap-2">
       <PageLink
         href={href(page - 1)}
+        go={go}
         disabled={page === 1}
         label={t("prev")}
         className="gap-1 px-3"
@@ -65,6 +69,7 @@ export async function ShopPagination({
           <PageLink
             key={entry}
             href={href(entry)}
+            go={go}
             current={entry === page}
             label={t("goToPage", { page: n(entry) })}
             className="w-10 justify-center tabular-nums"
@@ -74,12 +79,12 @@ export async function ShopPagination({
         ),
       )}
 
-      <PageLink href={href(page + 1)} disabled={page === pageCount} label={t("next")} className="gap-1 px-3">
+      <PageLink href={href(page + 1)} go={go} disabled={page === pageCount} label={t("next")} className="gap-1 px-3">
         <span className="hidden sm:inline">{t("next")}</span>
         <Forward className="size-4" aria-hidden />
       </PageLink>
 
-      <p className="w-full text-center text-[length:var(--text-sm)] text-muted-foreground sm:w-auto sm:ps-3">
+      <p id={PAGE_OF_ID} className="w-full text-center text-[length:var(--text-sm)] text-muted-foreground sm:w-auto sm:ps-3">
         {t("pageOf", { page: n(page), pages: n(pageCount) })}
       </p>
     </nav>
@@ -88,6 +93,7 @@ export async function ShopPagination({
 
 function PageLink({
   href,
+  go,
   children,
   label,
   current,
@@ -95,6 +101,7 @@ function PageLink({
   className,
 }: {
   href: string;
+  go: ShopGo;
   children: React.ReactNode;
   label: string;
   current?: boolean;
@@ -118,8 +125,8 @@ function PageLink({
   }
 
   return (
-    <Link prefetch={false} rel={shopLinkRel(href)} href={href} aria-label={label} aria-current={current ? "page" : undefined} className={shared}>
+    <ShopAction href={href} go={go} top aria-label={label} aria-current={current ? "page" : undefined} className={shared}>
       {children}
-    </Link>
+    </ShopAction>
   );
 }

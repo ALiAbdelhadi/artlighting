@@ -1,4 +1,5 @@
-import { familyFromSlug, familySlug } from "@repo/catalog";
+import { familyFromSlug } from "@repo/catalog";
+import { familyHref } from "@/lib/shop-url";
 import { permanentRedirect } from "next/navigation";
 import { PagePropsTypes } from "@/types";
 
@@ -17,5 +18,5 @@ export default async function Page({ params }: PagePropsTypes) {
   const { locale, subCategory } = await params;
   const family = familyFromSlug(subCategory as string);
   if (!family) permanentRedirect(`/${locale}/products?brand=balcom`);
-  permanentRedirect(`/${locale}/products?brand=balcom&family=${familySlug(family)}`);
+  permanentRedirect(`/${locale}${familyHref(family)}?brand=balcom`);
 }

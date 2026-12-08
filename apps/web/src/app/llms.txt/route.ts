@@ -5,7 +5,8 @@ import { FAMILY_INTRO, LIGHTING_TYPES } from "@/content/lighting-types";
 import { BRANDS, COMPANY, displayPhone, SECTORS } from "@/lib/company";
 import { projectsFor } from "@/lib/projects";
 import { absoluteUrl } from "@/lib/site";
-import { familySlug, productFamilies } from "@repo/catalog/families";
+import { familyHref } from "@/lib/shop-url";
+import { productFamilies } from "@repo/catalog/families";
 
 /**
  * A plain-text overview for AI systems (llmstxt.org), generated from the
@@ -35,7 +36,7 @@ export function GET() {
   ] as const;
 
   const shopUrl = (family: (typeof productFamilies)[number], type?: string) =>
-    absoluteUrl("en", `/products?family=${familySlug(family)}${type ? `&type=${type}` : ""}`);
+    absoluteUrl("en", familyHref(family, type));
 
   const catalogue = productFamilies
     .map((family) => {

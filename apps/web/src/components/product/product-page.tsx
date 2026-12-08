@@ -21,6 +21,7 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import ProductDetail from "./product-detail";
+import { familyHref } from "@/lib/shop-url";
 
 export type Brand = "balcom" | "mister-led";
 
@@ -208,11 +209,11 @@ export async function ProductPage({
             { label: tShop("title"), href: "/products" },
             {
               label: tFamily(route.family),
-              href: `/products?family=${familySlug(route.family)}`,
+              href: familyHref(route.family),
             },
             {
               label: lightingTypeName,
-              href: `/products?family=${familySlug(route.family)}&type=${route.lightingType}`,
+              href: familyHref(route.family, route.lightingType),
             },
             { label: product.productId.toUpperCase() },
           ]}
@@ -229,7 +230,7 @@ export async function ProductPage({
       <ProductRail
         id="related"
         title={t("related")}
-        href={`/products?family=${familySlug(route.family)}`}
+        href={familyHref(route.family)}
         hrefLabel={t("relatedLink")}
         products={related}
         locale={locale}

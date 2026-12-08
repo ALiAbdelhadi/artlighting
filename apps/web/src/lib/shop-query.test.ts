@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  isCacheableShopQuery,
-  normalizeShopParams,
-  parseShopQuery,
-} from "./shop-query";
+import { normalizeShopParams, parseShopQuery } from "./shop-query";
 
 test("equivalent URLs share one render key and generate the same filter links", () => {
   assert.deepEqual(
@@ -43,28 +39,4 @@ test("normalization preserves searches, prices and selected page", () => {
   const normalized = normalizeShopParams(raw);
   assert.deepEqual(parseShopQuery(normalized), parseShopQuery(raw));
   assert.deepEqual(normalizeShopParams(normalized), normalized);
-});
-
-test("unbounded and invented filters never enter the shared render cache", () => {
-  for (const raw of [
-    { q: "lamp" },
-    { min: "0" },
-    { max: "100" },
-    { type: "invented" },
-    { page: "999999999" },
-    { type: "linear,cob" },
-    { family: "indoor", type: "linear", page: "2" },
-    { sale: "1", sort: "price-asc" },
-    { family: "outdoor", type: "linear" },
-    { brand: "balcom" },
-  ]) {
-    assert.equal(isCacheableShopQuery(parseShopQuery(raw)), false);
-  }
-  for (const raw of [
-    {},
-    { family: "indoor", type: "linear" },
-    { family: "outdoor" },
-  ]) {
-    assert.equal(isCacheableShopQuery(parseShopQuery(raw)), true);
-  }
 });

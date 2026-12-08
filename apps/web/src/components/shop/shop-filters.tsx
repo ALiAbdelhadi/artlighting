@@ -1,7 +1,5 @@
 "use client";
 
-import { shopLinkRel } from "@/lib/shop-crawl";
-import { Link, useRouter } from "@/i18n/navigation";
 import { familySlug, type ProductFamily } from "@repo/catalog/families";
 import { convertArabicToEnglishNumbers, formatNumber } from "@/lib/numbers";
 import {
@@ -12,7 +10,8 @@ import {
   SheetDescription,
   SheetTitle,
 } from "@repo/ui/components/sheet";
-import type { Facet, ShopQuery } from "@/lib/shop.server";
+import type { Facet } from "@/lib/shop-filter";
+import type { ShopQuery } from "@/lib/shop-query";
 import {
   removeParams,
   setParam,
@@ -21,6 +20,7 @@ import {
 } from "@/lib/shop-url";
 import { useScrollEdges } from "@/lib/use-scroll-edges";
 import { cn } from "@/lib/utils";
+import type { ShopGo } from "./shop-action";
 import { ShopSort } from "./shop-sort";
 import { SlidersHorizontalIcon, XIcon } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
@@ -37,6 +37,7 @@ interface Props {
   facets: { family: Facet[]; brand: Facet[]; type: Facet[]; sale: number };
   priceBounds: { min: number; max: number };
   params: ShopParams;
+  go: ShopGo;
 }
 
 /**
@@ -44,8 +45,8 @@ interface Props {
  * from the side on a phone. The same markup renders in both, so a filter
  * cannot exist on one and not the other.
  *
- * Every option is a link carrying its count. The counts exclude the facet's
- * own selection — tick "chandelier" and "indoor" still says how many it
+ * Every option is a checkbox carrying its count: Space toggles it, and its
+ * label is the whole row. The counts exclude the facet's own selection — tick "chandelier" and "indoor" still says how many it
  * would add — and an option that would lead to nothing is shown disabled
  * rather than left to produce an empty page.
  */
@@ -62,7 +63,7 @@ export function ShopFilters(props: Props) {
 
   const railRef = useScrollEdges<HTMLDivElement>();
 
-  // A filter link navigates; the sheet should not stay open over the result.
+  // A filter changes the list; the sheet should not stay open over the result.
   useEffect(() => {
     setOpen(false);
   }, [props.params]);
@@ -90,7 +91,7 @@ export function ShopFilters(props: Props) {
           )}
         </button>
         <div className="min-w-0">
-          <ShopSort value={props.query.sort} params={props.params} compact />
+          <ShopSort value={props.query.sort} params={props.params} go={props.go} compact />
         </div>
       </div>
 
@@ -135,7 +136,7 @@ export function ShopFilters(props: Props) {
   );
 }
 
-function FilterBody({ query, facets, priceBounds, params }: Props) {
+function FilterBody({ query, facets, priceBounds, params, go }: Props) {
   const t = useTranslations("shop");
   const tFamily = useTranslations("family");
   const locale = useLocale();
@@ -146,7 +147,7 @@ function FilterBody({ query, facets, priceBounds, params }: Props) {
     <div className="space-y-8">
       <Group title={t("group.sale")}>
         <Option
-          href={setParam(params, "sale", query.onSale ? null : "1")}
+          onToggle={() => go(setParam(params, "sale", query.onSale ? null : "1"))}
           selected={query.onSale}
           label={t("onSale")}
           count={facets.sale}
@@ -158,11 +159,9 @@ function FilterBody({ query, facets, priceBounds, params }: Props) {
         {facets.family.map((facet) => (
           <Option
             key={facet.value}
-            href={toggleParam(
-              params,
-              "family",
-              familySlug(facet.value as ProductFamily),
-            )}
+            onToggle={() =>
+              go(toggleParam(params, "family", familySlug(facet.value as ProductFamily)))
+            }
             selected={query.families.includes(facet.value as ProductFamily)}
             label={tFamily(facet.value)}
             count={facet.count}
@@ -175,7 +174,7 @@ function FilterBody({ query, facets, priceBounds, params }: Props) {
         {facets.brand.map((facet) => (
           <Option
             key={facet.value}
-            href={toggleParam(params, "brand", facet.value)}
+            onToggle={() => go(toggleParam(params, "brand", facet.value))}
             selected={query.brands.includes(facet.value)}
             label={
               facet.value === "balcom"
@@ -194,6 +193,7 @@ function FilterBody({ query, facets, priceBounds, params }: Props) {
           query={query}
           bounds={priceBounds}
           params={params}
+          go={go}
         />
       </Group>
 
@@ -203,7 +203,7 @@ function FilterBody({ query, facets, priceBounds, params }: Props) {
             {facets.type.map((facet) => (
               <Option
                 key={facet.value}
-                href={toggleParam(params, "type", facet.value)}
+                onToggle={() => go(toggleParam(params, "type", facet.value))}
                 selected={query.types.includes(facet.value)}
                 label={facet.label}
                 count={facet.count}
@@ -250,13 +250,13 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function Option({
-  href,
+  onToggle,
   selected,
   label,
   count,
   n,
 }: {
-  href: string;
+  onToggle: () => void;
   selected: boolean;
   label: string;
   count: number;
@@ -264,8 +264,18 @@ function Option({
 }) {
   // Nothing behind it and not already chosen: shown, but not a dead end.
   const empty = count === 0 && !selected;
-  const body = (
-    <>
+  return (
+    <label
+      className={cn(
+        "relative flex min-h-10 items-center gap-3 rounded-md px-2 py-1.5 lg:min-h-0",
+        empty
+          ? "text-muted-foreground/60"
+          : "cursor-pointer transition-colors duration-[var(--dur-hover)] hover:bg-muted has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring",
+        selected && "font-medium",
+      )}
+    >
+      {/* The real control: the box drawn beside it only shows its state. */}
+      <input type="checkbox" className="sr-only" checked={selected} disabled={empty} onChange={onToggle} />
       <span
         aria-hidden
         className={cn(
@@ -291,33 +301,7 @@ function Option({
       <span className="tabular-nums text-[length:var(--text-xs)] text-muted-foreground">
         {n(count)}
       </span>
-    </>
-  );
-  if (empty) {
-    return (
-      <span
-        className="flex min-h-10 items-center gap-3 rounded-md px-2 py-1.5 text-muted-foreground/60 lg:min-h-0"
-        aria-disabled="true"
-      >
-        {body}
-      </span>
-    );
-  }
-  return (
-    <Link
-      prefetch={false}
-      rel={shopLinkRel(href)}
-      href={href}
-      scroll={false}
-      role="checkbox"
-      aria-checked={selected}
-      className={cn(
-        "flex min-h-10 items-center gap-3 rounded-md px-2 py-1.5 transition-colors duration-[var(--dur-hover)] hover:bg-muted lg:min-h-0",
-        selected && "font-medium",
-      )}
-    >
-      {body}
-    </Link>
+    </label>
   );
 }
 
@@ -330,13 +314,14 @@ function PriceRange({
   query,
   bounds,
   params,
+  go,
 }: {
   query: ShopQuery;
   bounds: Props["priceBounds"];
   params: ShopParams;
+  go: ShopGo;
 }) {
   const t = useTranslations("shop");
-  const router = useRouter();
   const locale = useLocale();
   const digits = (value: string | number) =>
     value === ""
@@ -350,15 +335,7 @@ function PriceRange({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    let href = removeParams(params, ["min", "max"]);
-    const withQuery = (h: string, key: string, value: string) => {
-      const url = new URL(h, "http://x");
-      url.searchParams.set(key, value);
-      return `${url.pathname}${url.search}`;
-    };
-    if (min.trim()) href = withQuery(href, "min", min.trim());
-    if (max.trim()) href = withQuery(href, "max", max.trim());
-    router.push(href, { scroll: false });
+    go(removeParams({ ...params, min: min.trim() || undefined, max: max.trim() || undefined }, []));
   };
 
   return (

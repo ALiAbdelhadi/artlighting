@@ -267,6 +267,8 @@
         "heading": "Shop LED lighting",
         "previousProducts": "Previous products",
         "nextProducts": "Next products",
+        "loadFailedTitle": "The products could not load",
+        "loadFailedBody": "Check your connection and try again.",
         "filterDescription": "Choose a category or lighting type, or set a price range to narrow the products."
     },
     "pdp": {

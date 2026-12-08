@@ -18,11 +18,11 @@ import { formatNumber, formatIndex } from "@/lib/numbers";
 import { projectsFor } from "@/lib/projects";
 import { applicationCards } from "@/lib/shop.server";
 import { absoluteUrl, assetUrl } from "@/lib/site";
-import { familySlug } from "@repo/catalog/families";
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import Image from "next/image";
 import { notFound } from "next/navigation";
+import { familyHref } from "@/lib/shop-url";
 
 type Props = { params: Promise<{ locale: string; slug: string }> };
 
@@ -70,13 +70,13 @@ export default async function ApplicationPage({ params }: Props) {
     .flatMap((id) => {
       const type = lightingType(id);
       const count = products.typeCounts[id] ?? 0;
-      return type && count > 0 ? [{ key: id, name: pick(type.name, locale), purpose: pick(type.purpose, locale), count, href: `/products?family=${familySlug(type.family)}&type=${id}` }] : [];
+      return type && count > 0 ? [{ key: id, name: pick(type.name, locale), purpose: pick(type.purpose, locale), count, href: familyHref(type.family, id) }] : [];
     })
     .concat(
       (application.families ?? []).flatMap((family) => {
         const count = products.familyCounts[family] ?? 0;
         return count > 0
-          ? [{ key: family, name: tFamily(family), purpose: pick(FAMILY_INTRO[family].body, locale).split(" — ")[0], count, href: `/products?family=${familySlug(family)}` }]
+          ? [{ key: family, name: tFamily(family), purpose: pick(FAMILY_INTRO[family].body, locale).split(" — ")[0], count, href: familyHref(family) }]
           : [];
       }),
     );

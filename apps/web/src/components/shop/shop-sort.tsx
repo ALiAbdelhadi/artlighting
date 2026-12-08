@@ -1,10 +1,10 @@
 "use client";
 
-import { useRouter } from "@/i18n/navigation";
-import type { ShopSort as Sort } from "@/lib/shop.server";
+import type { ShopSort as Sort } from "@/lib/shop-query";
 import { setParam, type ShopParams } from "@/lib/shop-url";
 import { useTranslations } from "next-intl";
-import { useId, useTransition } from "react";
+import { useId } from "react";
+import type { ShopGo } from "./shop-action";
 
 const OPTIONS: Sort[] = ["featured", "price-asc", "price-desc", "discount", "newest"];
 
@@ -16,16 +16,16 @@ const OPTIONS: Sort[] = ["featured", "price-asc", "price-desc", "discount", "new
 export function ShopSort({
   value,
   params,
+  go,
   compact = false,
 }: {
   value: Sort;
   params: ShopParams;
+  go: ShopGo;
   /** In the phone toolbar the label is read out but not shown: the select's value says what it is. */
   compact?: boolean;
 }) {
   const t = useTranslations("shop");
-  const router = useRouter();
-  const [pending, start] = useTransition();
   const id = useId();
 
   return (
@@ -39,13 +39,10 @@ export function ShopSort({
       <select
         id={id}
         value={value}
-        disabled={pending}
-        onChange={(event) =>
-          start(() => {
-            const next = event.target.value as Sort;
-            router.push(setParam(params, "sort", next === "featured" ? null : next), { scroll: false });
-          })
-        }
+        onChange={(event) => {
+          const next = event.target.value as Sort;
+          go(setParam(params, "sort", next === "featured" ? null : next));
+        }}
         className="h-10 max-w-full rounded-md border border-input bg-card pe-8 ps-3 font-medium transition-colors duration-[var(--dur-hover)] hover:border-primary/60 disabled:opacity-60 sm:h-9"
       >
         {OPTIONS.map((option) => (
